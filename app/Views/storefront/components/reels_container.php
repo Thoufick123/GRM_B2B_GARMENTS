@@ -154,14 +154,14 @@ $uniqueId = 'reels_' . substr(md5(uniqid()), 0, 8);
                         ? ((str_starts_with($ctaUrl, 'http://') || str_starts_with($ctaUrl, 'https://')) ? $ctaUrl : (rtrim(BASE_URL, '/') . '/' . ltrim($ctaUrl, '/'))) 
                         : '';
                 ?>
-                    <div class="reel-card relative rounded-2xl sm:rounded-3xl overflow-hidden bg-gray-950 shadow-md group cursor-pointer transition-all duration-300 hover:shadow-2xl hover:-translate-y-1"
-                         <?= !empty($finalCtaUrl) ? 'onclick="window.location.href=\'' . htmlspecialchars($finalCtaUrl, ENT_QUOTES) . '\'"' : '' ?>
+                    <div class="reel-card relative rounded-2xl sm:rounded-3xl overflow-hidden bg-gray-950 shadow-md group <?= !empty($finalCtaUrl) ? 'cursor-pointer' : '' ?> transition-all duration-300 hover:shadow-2xl hover:-translate-y-1"
+                         <?= !empty($finalCtaUrl) ? 'onclick="handleReelCardClick(event, this, \'' . htmlspecialchars($finalCtaUrl, ENT_QUOTES) . '\')"' : '' ?>
                          data-video="<?= htmlspecialchars($videoUrl) ?>"
                          data-title="<?= htmlspecialchars($reelTitle) ?>"
                          data-cta-url="<?= htmlspecialchars($finalCtaUrl ?: $ctaUrl) ?>"
                          data-cta-text="<?= htmlspecialchars($ctaText) ?>">
                         
-                        <!-- 24-Hour Looping Video Player (Preload none avoids massive initial payload) -->
+                        <!-- 24-Hour Looping Video Player (Metadata preload shows the first frame cleanly) -->
                         <?php 
                             $optDeskImg = get_image_url($deskImg, 400, 700);
                             $optMobImg = get_image_url($mobImg ?: $deskImg, 300, 500);
@@ -174,7 +174,7 @@ $uniqueId = 'reels_' . substr(md5(uniqid()), 0, 8);
                                    <?= $isMuted ? 'muted' : '' ?>
                                    playsinline
                                    webkit-playsinline
-                                   preload="none"
+                                   preload="metadata"
                                    poster="<?= htmlspecialchars($optDeskImg ?: $optMobImg) ?>">
                             </video>
                         <?php elseif (!empty($deskImg) || !empty($mobImg)): ?>
@@ -200,9 +200,14 @@ $uniqueId = 'reels_' . substr(md5(uniqid()), 0, 8);
                                 Reel
                             </span>
                             <?php if (!empty($videoUrl)): ?>
-                                <button type="button" onclick="toggleReelCardSound(event, this)" class="pointer-events-auto w-7 h-7 rounded-full bg-black/50 backdrop-blur-md text-white flex items-center justify-center border border-white/20 hover:bg-black/70 transition-all" title="Toggle Sound">
-                                    <svg class="w-3.5 h-3.5 sound-icon-muted <?= $isMuted ? '' : 'hidden' ?>" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5.586 15H4a1 1 0 01-1-1v-4a1 1 0 011-1h1.586l4.707-4.707C10.923 3.663 12 4.109 12 5v14c0 .891-1.077 1.337-1.707.707L5.586 15z"></path><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 14l2-2m0 0l2-2m-2 2l-2-2m2 2l2 2"></path></svg>
-                                    <svg class="w-3.5 h-3.5 sound-icon-unmuted <?= $isMuted ? 'hidden' : '' ?>" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15.536 8.464a5 5 0 010 7.072m2.828-9.9a9 9 0 010 12.728M5.586 15H4a1 1 0 01-1-1v-4a1 1 0 011-1h1.586l4.707-4.707C10.923 3.663 12 4.109 12 5v14c0 .891-1.077 1.337-1.707.707L5.586 15z"></path></svg>
+                                <button type="button" 
+                                        onclick="toggleReelCardSound(event, this)" 
+                                        ontouchstart="toggleReelCardSound(event, this)"
+                                        class="reel-sound-btn pointer-events-auto w-8 h-8 rounded-full bg-black/60 backdrop-blur-md text-white flex items-center justify-center border border-white/25 hover:bg-black/80 active:scale-95 transition-all cursor-pointer z-30 shadow-md" 
+                                        title="Toggle Sound"
+                                        aria-label="Toggle Sound">
+                                    <svg class="w-4 h-4 sound-icon-muted <?= $isMuted ? '' : 'hidden' ?>" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5.586 15H4a1 1 0 01-1-1v-4a1 1 0 011-1h1.586l4.707-4.707C10.923 3.663 12 4.109 12 5v14c0 .891-1.077 1.337-1.707.707L5.586 15z"></path><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 14l2-2m0 0l2-2m-2 2l-2-2m2 2l2 2"></path></svg>
+                                    <svg class="w-4 h-4 sound-icon-unmuted <?= $isMuted ? 'hidden' : '' ?>" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15.536 8.464a5 5 0 010 7.072m2.828-9.9a9 9 0 010 12.728M5.586 15H4a1 1 0 01-1-1v-4a1 1 0 011-1h1.586l4.707-4.707C10.923 3.663 12 4.109 12 5v14c0 .891-1.077 1.337-1.707.707L5.586 15z"></path></svg>
                                 </button>
                             <?php endif; ?>
                         </div>
@@ -307,21 +312,78 @@ function scrollReelsTrack(containerId, direction) {
     setTimeout(() => updateReelsLock(containerId), 600);
 }
 
+function handleReelCardClick(e, card, ctaUrl) {
+    // If clicking on speaker button or CTA link, don't interfere
+    if (e.target.closest('.reel-sound-btn') || e.target.closest('a')) {
+        return;
+    }
+    // If there is an explicit CTA URL, navigate
+    if (ctaUrl && ctaUrl !== '#' && ctaUrl.trim() !== '') {
+        window.location.href = ctaUrl;
+        return;
+    }
+    // Touching inside the reel does NOT toggle sound - ONLY the speaker button toggles sound!
+}
+
 function toggleReelCardSound(e, btn) {
-    e.stopPropagation();
+    if (e) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (e.stopImmediatePropagation) {
+            e.stopImmediatePropagation();
+        }
+    }
+
+    // Debounce fast duplicate touch+click events within 300ms
+    const now = Date.now();
+    if (btn._lastToggle && (now - btn._lastToggle) < 300) {
+        return;
+    }
+    btn._lastToggle = now;
+
     const card = btn.closest('.reel-card');
-    const video = card ? card.querySelector('video') : null;
-    if (video) {
-        video.muted = !video.muted;
-        const muteIcon = btn.querySelector('.sound-icon-muted');
-        const unmuteIcon = btn.querySelector('.sound-icon-unmuted');
+    const video = card ? card.querySelector('video.reel-bg-video') : null;
+    if (!video) return;
+
+    // Toggle muted state
+    const willBeMuted = !video.muted;
+    video.muted = willBeMuted;
+    video.defaultMuted = willBeMuted;
+    card.dataset.userMuted = willBeMuted ? '1' : '0';
+
+    // When unmuting this video, mute all other videos across reels so audio tracks don't overlap
+    if (!willBeMuted) {
+        document.querySelectorAll('.reel-card video.reel-bg-video').forEach(otherVideo => {
+            if (otherVideo !== video) {
+                otherVideo.muted = true;
+                otherVideo.defaultMuted = true;
+                const otherCard = otherVideo.closest('.reel-card');
+                if (otherCard) {
+                    otherCard.dataset.userMuted = '1';
+                    const otherBtn = otherCard.querySelector('.reel-sound-btn');
+                    if (otherBtn) {
+                        const mIcon = otherBtn.querySelector('.sound-icon-muted');
+                        const uIcon = otherBtn.querySelector('.sound-icon-unmuted');
+                        if (mIcon) mIcon.classList.remove('hidden');
+                        if (uIcon) uIcon.classList.add('hidden');
+                    }
+                }
+            }
+        });
+    }
+
+    const soundBtn = card.querySelector('.reel-sound-btn') || btn;
+    if (soundBtn) {
+        const muteIcon = soundBtn.querySelector('.sound-icon-muted');
+        const unmuteIcon = soundBtn.querySelector('.sound-icon-unmuted');
         if (muteIcon && unmuteIcon) {
-            muteIcon.classList.toggle('hidden', !video.muted);
-            unmuteIcon.classList.toggle('hidden', video.muted);
+            muteIcon.classList.toggle('hidden', !willBeMuted);
+            unmuteIcon.classList.toggle('hidden', willBeMuted);
         }
-        if (video.paused) {
-            video.play().catch(() => {});
-        }
+    }
+
+    if (video.paused) {
+        video.play().catch(() => {});
     }
 }
 
@@ -338,9 +400,12 @@ function init24HrVideoLoop_<?= $uniqueId ?>() {
     const observer = ('IntersectionObserver' in window) ? new IntersectionObserver((entries) => {
         entries.forEach(entry => {
             const v = entry.target.querySelector('video.reel-bg-video');
-            if (v && entry.isIntersecting) {
-                v.muted = true;
-                v.defaultMuted = true;
+            if (v && entry.isIntersecting && v.paused) {
+                const cardEl = entry.target;
+                if (cardEl.dataset.userMuted !== '0') {
+                    v.muted = true;
+                    v.defaultMuted = true;
+                }
                 v.play().catch(() => {});
             }
         });
@@ -364,30 +429,33 @@ function init24HrVideoLoop_<?= $uniqueId ?>() {
         video.setAttribute('webkit-playsinline', '');
         if (isAutoplaySetting) video.setAttribute('autoplay', '');
 
-        const startPlayback = () => {
-            if (isMutedSetting) {
-                video.muted = true;
-                video.defaultMuted = true;
+        const ensurePlayback = (e) => {
+            if (e && e.target && e.target.closest && e.target.closest('.reel-sound-btn')) {
+                return;
             }
-            const playPromise = video.play();
-            if (playPromise !== undefined) {
-                playPromise.catch(() => {
-                    video.muted = true;
-                    video.play().catch(() => {});
-                });
+            if (video.paused) {
+                const playPromise = video.play();
+                if (playPromise !== undefined) {
+                    playPromise.catch(() => {
+                        if (card.dataset.userMuted !== '0') {
+                            video.muted = true;
+                        }
+                        video.play().catch(() => {});
+                    });
+                }
             }
         };
 
         // Start playing immediately on page load
-        startPlayback();
+        ensurePlayback();
 
         if (observer) {
             observer.observe(card);
         }
 
-        // Hover or touch on card triggers playback
-        card.addEventListener('mouseenter', startPlayback);
-        card.addEventListener('touchstart', startPlayback, { passive: true });
+        // Hover or touch on card only triggers playback if paused; NEVER resets sound state!
+        card.addEventListener('mouseenter', ensurePlayback);
+        card.addEventListener('touchstart', ensurePlayback, { passive: true });
 
         // 24-hour continuous loop guarantee: immediately restart if video ends
         video.addEventListener('ended', () => {
@@ -397,7 +465,7 @@ function init24HrVideoLoop_<?= $uniqueId ?>() {
 
         // If paused by browser battery saver or OS, resume looping automatically
         video.addEventListener('pause', () => {
-            if (!document.hidden) {
+            if (!document.hidden && !card.dataset.userPaused) {
                 video.play().catch(() => {});
             }
         });
@@ -408,7 +476,9 @@ function init24HrVideoLoop_<?= $uniqueId ?>() {
         cards.forEach(card => {
             const v = card.querySelector('video.reel-bg-video');
             if (v && v.paused) {
-                v.muted = true;
+                if (card.dataset.userMuted !== '0') {
+                    v.muted = true;
+                }
                 v.play().catch(() => {});
             }
         });

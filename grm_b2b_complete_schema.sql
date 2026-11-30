@@ -49,10 +49,12 @@ CREATE TABLE IF NOT EXISTS `users` (
 -- -----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS `sessions` (
             `id` VARCHAR(128) PRIMARY KEY,
+            `user_id` BIGINT NULL,
             `data` MEDIUMTEXT NOT NULL,
             `timestamp` INT NOT NULL,
             `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-            INDEX `idx_sessions_timestamp` (`timestamp`)
+            INDEX `idx_sessions_timestamp` (`timestamp`),
+            INDEX `idx_sessions_user_id` (`user_id`)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- -----------------------------------------------------------------------------

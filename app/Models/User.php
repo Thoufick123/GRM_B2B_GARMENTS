@@ -536,18 +536,26 @@ class User extends Model
             // 3. Delete email logs
             $this->db->prepare("DELETE FROM user_email_logs WHERE user_id = ?")->execute([$userId]);
 
-            // 4. Delete user addresses, cart items, wishlists, reviews
+            // 4. Delete user addresses, cart items, wishlists, reviews, media
             $this->db->prepare("DELETE FROM cart_items WHERE user_id = ?")->execute([$userId]);
             $this->db->prepare("DELETE FROM wishlists WHERE user_id = ?")->execute([$userId]);
             $this->db->prepare("DELETE FROM addresses WHERE user_id = ?")->execute([$userId]);
             $this->db->prepare("DELETE FROM reviews WHERE user_id = ?")->execute([$userId]);
+            $this->db->prepare("DELETE FROM media WHERE user_id = ?")->execute([$userId]);
 
             // 5. Delete registration requests & business profiles
             $this->db->prepare("DELETE FROM registration_requests WHERE user_id = ?")->execute([$userId]);
             $this->db->prepare("DELETE FROM business_profiles WHERE user_id = ?")->execute([$userId]);
+            $this->db->prepare("DELETE FROM vendor_registration_requests WHERE user_id = ?")->execute([$userId]);
+            $this->db->prepare("DELETE FROM vendor_profiles WHERE user_id = ?")->execute([$userId]);
 
             // 6. Delete active sessions and password resets
-            $this->db->prepare("DELETE FROM sessions WHERE user_id = ?")->execute([$userId]);
+            try {
+                $this->db->prepare("DELETE FROM sessions WHERE user_id = ? OR data LIKE ? OR data LIKE ?")
+                         ->execute([$userId, '%user_id|i:' . $userId . ';%', '%"user_id";i:' . $userId . ';%']);
+            } catch (\Throwable $ignored) {
+                // Ignore if sessions table structure varies
+            }
             if (!empty($user['email'])) {
                 $this->db->prepare("DELETE FROM password_resets WHERE email = ?")->execute([$user['email']]);
             }

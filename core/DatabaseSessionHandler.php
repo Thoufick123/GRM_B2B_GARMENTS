@@ -93,13 +93,19 @@ class DatabaseSessionHandler implements \SessionHandlerInterface
         try {
             $db = $this->getDb();
             if ($db) {
+                $userId = !empty($_SESSION['user_id']) ? (int)$_SESSION['user_id'] : null;
+                if (!$userId && preg_match('/user_id\|i:(\d+);/', $data, $m)) {
+                    $userId = (int)$m[1];
+                }
+
                 $stmt = $db->prepare("
-                    INSERT INTO sessions (id, data, timestamp) 
-                    VALUES (:id, :data, :timestamp)
-                    ON DUPLICATE KEY UPDATE data = VALUES(data), timestamp = VALUES(timestamp)
+                    INSERT INTO sessions (id, user_id, data, timestamp) 
+                    VALUES (:id, :user_id, :data, :timestamp)
+                    ON DUPLICATE KEY UPDATE user_id = VALUES(user_id), data = VALUES(data), timestamp = VALUES(timestamp)
                 ");
                 $stmt->execute([
                     'id' => $id,
+                    'user_id' => $userId,
                     'data' => $data,
                     'timestamp' => $timestamp
                 ]);
