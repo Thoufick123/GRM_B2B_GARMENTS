@@ -86,28 +86,94 @@ class MediaController extends Controller
                     return;
                 }
 
-                // Asset is NOT in use -> proceed with deletion
-                if (!empty($media['public_id'])) {
-                    require_once BASE_PATH . '/app/Core/CloudinaryUploader.php';
-                    $uploader = new \App\Core\CloudinaryUploader();
-                    $resourceType = ($media['file_type'] === 'video') ? 'video' : 'image';
-                    $uploader->deleteMedia($media['public_id'], $resourceType);
-                }
-
-                // Delete local fallback files if present
-                if (!empty($media['cloudinary_url']) && strpos($media['cloudinary_url'], 'uploads/') === 0) {
-                    $localPublic = BASE_PATH . '/public/' . ltrim($media['cloudinary_url'], '/');
-                    $localRoot   = BASE_PATH . '/' . ltrim($media['cloudinary_url'], '/');
-                    if (file_exists($localPublic)) @unlink($localPublic);
-                    if (file_exists($localRoot)) @unlink($localRoot);
-                }
-                
-                $mediaModel->delete($id);
+                $this->deleteMediaAsset($mediaModel, $media);
                 Session::setFlash('success', "Media asset '{$media['original_filename']}' deleted successfully.");
             }
         }
 
         $this->redirect('/admin/media');
+    }
+
+    public function bulkDelete()
+    {
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+            $this->json(['success' => false, 'message' => 'Invalid request method.'], 405);
+        }
+        if (!$this->hasPermission('media_manager', 'delete')) {
+            $this->json(['success' => false, 'message' => 'You do not have permission to delete media.'], 403);
+        }
+
+        $rawIds = $_POST['media_ids'] ?? [];
+        if (!is_array($rawIds)) {
+            $this->json(['success' => false, 'message' => 'Select one or more media assets.'], 400);
+        }
+
+        $ids = array_values(array_unique(array_filter(array_map('intval', $rawIds), function ($id) {
+            return $id > 0;
+        })));
+        if (empty($ids) || count($ids) > 500) {
+            $this->json(['success' => false, 'message' => 'Select between 1 and 500 media assets.'], 400);
+        }
+
+        $mediaModel = new MediaUpload();
+        $references = $mediaModel->getAllDatabaseMediaReferences();
+        $isVendor = Session::get('user_role') === 'vendor';
+        $vendorId = (int)Session::get('user_id');
+        $deleted = 0;
+        $skippedInUse = 0;
+        $skippedUnavailable = 0;
+
+        foreach ($ids as $id) {
+            $media = $mediaModel->findById($id);
+            if (!$media || ($isVendor && (int)($media['uploaded_by'] ?? 0) !== $vendorId)) {
+                $skippedUnavailable++;
+                continue;
+            }
+
+            $usage = $mediaModel->getAssetUsage($media, $references);
+            if ($usage['in_use']) {
+                $skippedInUse++;
+                continue;
+            }
+
+            $this->deleteMediaAsset($mediaModel, $media);
+            $deleted++;
+        }
+
+        $message = "Deleted {$deleted} media asset(s).";
+        if ($skippedInUse > 0) {
+            $message .= " Skipped {$skippedInUse} asset(s) still in use.";
+        }
+        if ($skippedUnavailable > 0) {
+            $message .= " Skipped {$skippedUnavailable} missing or unauthorized asset(s).";
+        }
+
+        $this->json([
+            'success' => true,
+            'deleted' => $deleted,
+            'skipped_in_use' => $skippedInUse,
+            'skipped_unavailable' => $skippedUnavailable,
+            'message' => $message
+        ]);
+    }
+
+    private function deleteMediaAsset(MediaUpload $mediaModel, array $media): void
+    {
+        if (!empty($media['public_id'])) {
+            require_once BASE_PATH . '/app/Core/CloudinaryUploader.php';
+            $uploader = new \App\Core\CloudinaryUploader();
+            $resourceType = ($media['file_type'] ?? 'image') === 'video' ? 'video' : 'image';
+            $uploader->deleteMedia($media['public_id'], $resourceType);
+        }
+
+        if (!empty($media['cloudinary_url']) && strpos($media['cloudinary_url'], 'uploads/') === 0) {
+            $localPublic = BASE_PATH . '/public/' . ltrim($media['cloudinary_url'], '/');
+            $localRoot = BASE_PATH . '/' . ltrim($media['cloudinary_url'], '/');
+            if (file_exists($localPublic)) @unlink($localPublic);
+            if (file_exists($localRoot)) @unlink($localRoot);
+        }
+
+        $mediaModel->delete((int)$media['id']);
     }
 
     public function checkUsage()

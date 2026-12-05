@@ -1,139 +1,290 @@
+const fs = require('node:fs');
+const path = require('node:path');
 const { chromium } = require('playwright');
-const fs = require('fs');
 
-(async () => {
-    console.log("Starting Playwright E2E Test Suite for GRM B2B...");
-    let browser;
-    try {
-        browser = await chromium.launch({ channel: 'msedge', headless: true });
-    } catch (e) {
-        browser = await chromium.launch({ channel: 'chrome', headless: true });
+const baseUrl = new URL(process.env.BASE_URL || 'https://www.grmgarments.com/');
+const allowedHosts = new Set([
+    'localhost',
+    '127.0.0.1',
+    '::1',
+    'grmgarments.com',
+    'www.grmgarments.com'
+]);
+const liveHosts = new Set(['grmgarments.com', 'www.grmgarments.com']);
+
+function getImagePath() {
+    const explicitImage = process.env.PRODUCT_IMAGE;
+    if (explicitImage) {
+        const imagePath = path.resolve(explicitImage);
+        if (!fs.existsSync(imagePath) || !fs.statSync(imagePath).isFile() ||
+            !/\.(jpe?g|png|webp|gif)$/i.test(imagePath)) {
+            throw new Error(`PRODUCT_IMAGE must be a supported image file: ${imagePath}`);
+        }
+        return imagePath;
     }
-    const context = await browser.newContext();
-    const page = await context.newPage();
 
-    const results = {
-        admin: {},
-        staff: {},
-        errors: []
-    };
+    const imageDir = path.resolve(
+        process.env.PRODUCT_IMAGE_DIR || path.join(__dirname, '..', 'images')
+    );
+    if (!fs.existsSync(imageDir) || !fs.statSync(imageDir).isDirectory()) {
+        throw new Error(`Image folder does not exist: ${imageDir}`);
+    }
 
+    const imageFiles = fs.readdirSync(imageDir)
+        .filter((file) => /\.(jpe?g|png|webp|gif)$/i.test(file))
+        .sort()
+        .map((file) => path.join(imageDir, file));
+
+    if (imageFiles.length !== 1) {
+        throw new Error(
+            `Expected exactly one image in ${imageDir}, found ${imageFiles.length}. ` +
+            'Set PRODUCT_IMAGE to the specific image file to use.'
+        );
+    }
+    return imageFiles[0];
+}
+
+function normalizeText(text) {
+    return text.toLowerCase().replace(/[^a-z0-9]/g, '');
+}
+
+function slugify(text) {
+    return text.toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+}
+
+async function selectOptionByName(select, requestedName, aliases = []) {
+    const options = await select.locator('option').evaluateAll((items) =>
+        items.map((option) => ({
+            value: option.value,
+            text: option.textContent.trim()
+        }))
+    );
+    const searchNames = [requestedName, ...aliases].map(normalizeText);
+    const match = options.find((option) => {
+        const text = normalizeText(option.text);
+        return option.value && searchNames.some((name) => text === name);
+    }) || options.find((option) => {
+        const text = normalizeText(option.text);
+        return option.value && searchNames.some((name) => text.includes(name));
+    });
+
+    if (!match) {
+        throw new Error(
+            `Could not find "${requestedName}" in "${await select.getAttribute('name')}". ` +
+            `Available options: ${options.map((option) => option.text).filter(Boolean).join(', ')}`
+        );
+    }
+    await select.selectOption(match.value);
+}
+
+async function ensureCategory(page, categoryName) {
+    await page.goto(new URL('/admin/catalog/categories', baseUrl).toString(), {
+        waitUntil: 'domcontentloaded'
+    });
+
+    const categoryNames = await page.locator('tbody tr td:nth-child(3) .font-semibold').allTextContents();
+    if (categoryNames.some((name) => normalizeText(name) === normalizeText(categoryName))) {
+        console.log(`Category "${categoryName}" already exists.`);
+        return;
+    }
+
+    await page.getByRole('button', { name: 'Add Category' }).click();
+    const form = page.locator('#add-modal form');
+    await form.locator('input[name="name"]').fill(categoryName);
+    await form.locator('input[name="slug"]').fill(slugify(categoryName));
+    await form.locator('select[name="status"]').selectOption('active');
+    await form.getByRole('button', { name: 'Save Category' }).click();
+
+    const createdNames = await page.locator('tbody tr td:nth-child(3) .font-semibold').allTextContents();
+    if (!createdNames.some((name) => normalizeText(name) === normalizeText(categoryName))) {
+        const errorMessage = await page.locator('.bg-red-50').first().textContent().catch(() => '');
+        throw new Error(`Could not create category "${categoryName}". ${errorMessage || ''}`.trim());
+    }
+    console.log(`Created category "${categoryName}".`);
+}
+
+async function ensureSubcategory(page, categoryName, subcategoryName) {
+    await page.goto(new URL('/admin/catalog/subcategories', baseUrl).toString(), {
+        waitUntil: 'domcontentloaded'
+    });
+
+    const exists = await page.locator('tbody tr.data-row').evaluateAll((rows, names) =>
+        rows.some((row) => {
+            const parent = row.getAttribute('data-parent') || '';
+            const name = row.querySelector('td:nth-child(3) .font-semibold')?.textContent || '';
+            const normalize = (value) => value.toLowerCase().replace(/[^a-z0-9]/g, '');
+            return normalize(parent) === normalize(names.category) &&
+                normalize(name) === normalize(names.subcategory);
+        }),
+    { category: categoryName, subcategory: subcategoryName });
+
+    if (exists) {
+        console.log(`Subcategory "${subcategoryName}" already exists under "${categoryName}".`);
+        return;
+    }
+
+    await page.getByRole('button', { name: 'Add Sub-Category' }).click();
+    const form = page.locator('#add-modal form');
+    await selectOptionByName(form.locator('select[name="category_id"]'), categoryName);
+    await form.locator('input[name="name"]').fill(subcategoryName);
+    await form.locator('input[name="slug"]').fill(slugify(subcategoryName));
+    await form.locator('select[name="status"]').selectOption('active');
+    await form.getByRole('button', { name: 'Save Subcategory' }).click();
+
+    const created = await page.locator('tbody tr.data-row').evaluateAll((rows, names) =>
+        rows.some((row) => {
+            const parent = row.getAttribute('data-parent') || '';
+            const name = row.querySelector('td:nth-child(3) .font-semibold')?.textContent || '';
+            const normalize = (value) => value.toLowerCase().replace(/[^a-z0-9]/g, '');
+            return normalize(parent) === normalize(names.category) &&
+                normalize(name) === normalize(names.subcategory);
+        }),
+    { category: categoryName, subcategory: subcategoryName });
+    if (!created) {
+        const errorMessage = await page.locator('.bg-red-50').first().textContent().catch(() => '');
+        throw new Error(
+            `Could not create subcategory "${subcategoryName}" under "${categoryName}". ${errorMessage || ''}`.trim()
+        );
+    }
+    console.log(`Created subcategory "${subcategoryName}" under "${categoryName}".`);
+}
+
+async function launchBrowser() {
     try {
-        // --- 1. SUPER ADMIN FLOW ---
-        console.log("\n[1] Testing Super Admin Login...");
-        await page.goto('http://localhost:8000/login');
-        await page.fill('input[name="email"], input[type="email"]', 'admin@grmb2b.com');
-        await page.fill('input[name="password"], input[type="password"]', 'SuperAdmin@2026');
-        await page.click('button[type="submit"]');
-        await page.waitForURL('**/admin/dashboard');
-        console.log(" Super Admin successfully logged in to Dashboard.");
-        results.admin['dashboard'] = 'OK';
+        return await chromium.launch({ channel: 'chrome', headless: false });
+    } catch (chromeError) {
+        try {
+            return await chromium.launch({ channel: 'msedge', headless: false });
+        } catch (edgeError) {
+            throw new Error(
+                `Could not launch Chrome (${chromeError.message}) or Edge (${edgeError.message}).`
+            );
+        }
+    }
+}
 
-        // Check key admin modules
-        const adminPages = [
-            { name: 'Orders', url: 'http://localhost:8000/admin/orders' },
-            { name: 'Pending Payments', url: 'http://localhost:8000/admin/orders/pending' },
-            { name: 'Bill Modifications', url: 'http://localhost:8000/admin/order-modifications' },
-            { name: 'Catalog Products', url: 'http://localhost:8000/admin/catalog/products' },
-            { name: 'Categories', url: 'http://localhost:8000/admin/catalog/categories' },
-            { name: 'Subcategories', url: 'http://localhost:8000/admin/catalog/subcategories' },
-            { name: 'Attributes', url: 'http://localhost:8000/admin/catalog/attributes' },
-            { name: 'Inventory', url: 'http://localhost:8000/admin/inventory' },
-            { name: 'Buyers', url: 'http://localhost:8000/admin/buyers' },
-            { name: 'Cancellations', url: 'http://localhost:8000/admin/cancellations' },
-            { name: 'Refunds', url: 'http://localhost:8000/admin/cancellations/refunds' },
-            { name: 'Cancellation Rules', url: 'http://localhost:8000/admin/cancellations/rules' },
-            { name: 'Reviews', url: 'http://localhost:8000/admin/reviews' },
-            { name: 'Vendors', url: 'http://localhost:8000/admin/vendors' },
-            { name: 'Vendor Analytics', url: 'http://localhost:8000/admin/vendors/dashboard' },
-            { name: 'Finance Payments', url: 'http://localhost:8000/admin/finance/payments' },
-            { name: 'Finance Withdrawals', url: 'http://localhost:8000/admin/finance/withdrawals' },
-            { name: 'Finance Commissions', url: 'http://localhost:8000/admin/finance/commissions' },
-            { name: 'Finance Transactions', url: 'http://localhost:8000/admin/finance/transactions' },
-            { name: 'Order Rules', url: 'http://localhost:8000/admin/order-rules' },
-            { name: 'Fee Rules', url: 'http://localhost:8000/admin/fee-rules' },
-            { name: 'Fabric Customizations', url: 'http://localhost:8000/admin/fabric-customizations' },
-            { name: 'Customized Orders', url: 'http://localhost:8000/admin/customize/orders' },
-            { name: 'Staff Management', url: 'http://localhost:8000/admin/staff' },
-            { name: 'Roles & Permissions', url: 'http://localhost:8000/admin/staff/roles' },
-            { name: 'Media Manager', url: 'http://localhost:8000/admin/media' },
-            { name: 'Support Helpdesk', url: 'http://localhost:8000/admin/support' },
-            { name: 'System Settings', url: 'http://localhost:8000/admin/settings' },
-            { name: 'CMS Builder', url: 'http://localhost:8000/admin/cms/builder' },
-            { name: 'CMS Hero Banners', url: 'http://localhost:8000/admin/cms/hero-banners' },
-            { name: 'CMS Size Charts', url: 'http://localhost:8000/admin/cms/size-charts' }
-        ];
+async function run() {
+    const email = process.env.ADMIN_EMAIL;
+    const password = process.env.ADMIN_PASSWORD;
+    const isLive = liveHosts.has(baseUrl.hostname.toLowerCase());
 
-        for (const p of adminPages) {
-            try {
-                await page.goto(p.url, { waitUntil: 'domcontentloaded' });
-                const title = await page.title();
-                const content = await page.content();
-                const isError = content.includes('Fatal error') || content.includes('SQLSTATE') || content.includes('Access Denied');
-                results.admin[p.name] = isError ? 'ERROR: ' + title : 'OK';
-                console.log(` Admin page [${p.name}]: ${results.admin[p.name]}`);
-            } catch (err) {
-                results.admin[p.name] = 'FAILED: ' + err.message;
-                console.log(`❌ Admin page [${p.name}]: FAILED (${err.message})`);
-            }
+    if (!allowedHosts.has(baseUrl.hostname.toLowerCase())) {
+        throw new Error(`Refusing to send credentials to unapproved host: ${baseUrl.hostname}`);
+    }
+    if (isLive && (baseUrl.protocol !== 'https:' || process.env.ALLOW_LIVE_WRITES !== '1')) {
+        throw new Error(
+            'Live catalog writes are disabled. Use HTTPS and set ALLOW_LIVE_WRITES=1 ' +
+            'only when you intend to create catalog data on the live site.'
+        );
+    }
+    if (!email || !password) {
+        throw new Error('Set ADMIN_EMAIL and ADMIN_PASSWORD in the environment.');
+    }
+
+    const imagePath = getImagePath();
+    const productName = process.env.PRODUCT_NAME || 'testing';
+    const categoryName = process.env.PRODUCT_CATEGORY || 'maternity3';
+    const subcategoryName = process.env.PRODUCT_SUBCATEGORY || 'women';
+
+    console.log(`Starting product creation test against ${baseUrl.origin}`);
+    console.log(`Using image: ${imagePath}`);
+
+    const browser = await launchBrowser();
+    try {
+        const context = await browser.newContext();
+        const page = await context.newPage();
+
+        await page.goto(new URL('/login', baseUrl).toString(), { waitUntil: 'domcontentloaded' });
+        await page.locator('input[name="email"]').fill(email);
+        await page.locator('input[name="password"]').fill(password);
+        await page.getByRole('button', { name: 'Sign in' }).click();
+        await page.waitForURL((url) => url.pathname.startsWith('/admin/'), { timeout: 15000 });
+
+        await ensureCategory(page, categoryName);
+        await ensureSubcategory(page, categoryName, subcategoryName);
+
+        await page.goto(new URL('/admin/catalog/products/create', baseUrl).toString(), {
+            waitUntil: 'domcontentloaded'
+        });
+        const productForm = page.locator('#product-create-form');
+        await productForm.waitFor();
+
+        await productForm.locator('input[name="name"]').fill(productName);
+        await productForm.locator('select[name="status"]').selectOption('draft');
+        await productForm.locator('input[name="moq_override"]').fill(process.env.PRODUCT_MOQ || '1');
+        await productForm.locator('textarea[name="description"]').fill(
+            process.env.PRODUCT_DESCRIPTION || 'Automated test product; kept as a draft.'
+        );
+
+        const categorySelect = productForm.locator('select[name="category_id"]');
+        await selectOptionByName(categorySelect, categoryName);
+
+        const subcategorySelect = productForm.locator('select[name="sub_category_id"]');
+        await page.waitForFunction(() => {
+            const form = document.querySelector('#product-create-form');
+            const select = form && form.querySelector('select[name="sub_category_id"]');
+            return select && !select.disabled && !Array.from(select.options)
+                .some((option) => option.textContent.trim() === 'Loading...');
+        });
+        await selectOptionByName(subcategorySelect, subcategoryName);
+
+        await productForm.locator('#no_attributes_checkbox').check();
+        const variantCard = productForm.locator('.variant-card-container').first();
+        await variantCard.waitFor({ state: 'visible' });
+        await variantCard.locator('input[name$="[base_price]"]').fill(
+            process.env.PRODUCT_PRICE || '100'
+        );
+        await variantCard.locator('input[name$="[inventory]"]').fill(
+            process.env.PRODUCT_INVENTORY || '0'
+        );
+        await variantCard.locator('input[name$="[weight]"]').fill(
+            process.env.PRODUCT_WEIGHT_KG || '0.1'
+        );
+
+        await productForm.getByRole('button', { name: 'Select Media' }).click();
+        const uploadResponsePromise = page.waitForResponse((response) =>
+            response.url().includes('/admin/media/upload') && response.request().method() === 'POST'
+        );
+        await page.locator('#media-modal-upload').setInputFiles(imagePath);
+        const uploadResponse = await uploadResponsePromise;
+        const uploadResult = await uploadResponse.json();
+        if (!uploadResponse.ok() || !uploadResult.success) {
+            throw new Error(`Image upload failed: ${uploadResult.error || uploadResponse.status()}`);
+        }
+        await page.waitForFunction(() => {
+            const form = document.querySelector('#product-create-form');
+            const input = form && form.querySelector('input[name="primary_image_path"]');
+            return input && input.value.trim() !== '';
+        });
+        await page.waitForFunction(() => {
+            const image = document.querySelector('#product-create-form #image_preview');
+            return image && image.complete;
+        }, null, { timeout: 15000 });
+        const previewImage = await productForm.locator('#image_preview').evaluate((image) => ({
+            url: image.currentSrc || image.src,
+            width: image.naturalWidth
+        }));
+        if (previewImage.width === 0) {
+            throw new Error(
+                `The upload endpoint accepted the image, but its preview URL does not load: ${previewImage.url}`
+            );
         }
 
-        // Logout Admin
-        await page.goto('http://localhost:8000/logout');
+        await productForm.getByRole('button', { name: 'Save Product' }).click();
+        await page.waitForURL(
+            (url) => url.pathname === '/admin/catalog/products',
+            { timeout: 20000 }
+        );
 
-        // --- 2. STAFF FLOW (Suguna) ---
-        console.log("\n[2] Testing Staff Login (suguna@gmail.com)...");
-        await page.goto('http://localhost:8000/login');
-        await page.fill('input[name="email"], input[type="email"]', 'suguna@gmail.com');
-        await page.fill('input[name="password"], input[type="password"]', 'suguna123');
-        await page.click('button[type="submit"]');
-        await page.waitForURL('**/admin/dashboard');
-        console.log(" Staff successfully logged in to Dashboard.");
-        results.staff['dashboard'] = 'OK';
-
-        // Test staff permissions on modules
-        for (const p of adminPages) {
-            try {
-                await page.goto(p.url, { waitUntil: 'domcontentloaded' });
-                const currentUrl = page.url();
-                const content = await page.content();
-                const hasAccessDenied = content.includes('Access Denied') || content.includes('do not have permission');
-                const isCms = p.name.startsWith('CMS');
-                
-                if (isCms) {
-                    // Staff should NOT have access to CMS (should be redirected or denied)
-                    if (currentUrl.includes('cms')) {
-                        results.staff[p.name] = 'SECURITY_LEAK: CMS accessible to staff';
-                        console.log(`⚠️ Staff CMS [${p.name}]: SECURITY LEAK - Accessible`);
-                    } else {
-                        results.staff[p.name] = 'BLOCKED_CORRECTLY';
-                        console.log(` Staff CMS [${p.name}]: BLOCKED CORRECTLY (redirected)`);
-                    }
-                } else {
-                    // For standard modules, Suguna has view permissions
-                    if (hasAccessDenied) {
-                        results.staff[p.name] = 'DENIED_PERMISSION';
-                        console.log(`❌ Staff page [${p.name}]: DENIED PERMISSION`);
-                    } else if (currentUrl.includes(p.url.replace('http://localhost:8000', ''))) {
-                        results.staff[p.name] = 'VIEW_ALLOWED';
-                        console.log(` Staff page [${p.name}]: VIEW ALLOWED`);
-                    } else {
-                        results.staff[p.name] = 'REDIRECTED: ' + currentUrl;
-                        console.log(` Staff page [${p.name}]: REDIRECTED to ` + currentUrl);
-                    }
-                }
-            } catch (err) {
-                results.staff[p.name] = 'FAILED: ' + err.message;
-                console.log(`❌ Staff page [${p.name}]: FAILED (${err.message})`);
-            }
-        }
-
-    } catch (e) {
-        console.error("Test Suite Error: ", e);
-        results.errors.push(e.message);
+        const confirmation = page.getByText('Product created successfully.', { exact: false });
+        await confirmation.waitFor({ state: 'visible', timeout: 10000 });
+        console.log(`Created draft product "${productName}" successfully.`);
     } finally {
         await browser.close();
-        fs.writeFileSync('scratch/playwright_summary.json', JSON.stringify(results, null, 2));
-        console.log("\nPlaywright testing complete. Summary written to scratch/playwright_summary.json");
     }
-})();
+}
+
+run().catch((error) => {
+    console.error(`Product test failed: ${error.message}`);
+    process.exitCode = 1;
+});

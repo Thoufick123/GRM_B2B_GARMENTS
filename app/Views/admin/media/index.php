@@ -87,6 +87,22 @@ foreach ($mediaFiles as $m) {
     <?php endif; ?>
 </div>
 
+<?php if ($this->hasPermission('media_manager', 'delete')): ?>
+<div id="bulk-media-toolbar" class="mb-6 bg-white rounded-2xl border border-gray-100 shadow-sm p-4 flex flex-wrap items-center justify-between gap-3">
+    <label class="inline-flex items-center gap-2 text-sm font-semibold text-gray-700 cursor-pointer">
+        <input type="checkbox" id="select-visible-unused" class="w-4 h-4 rounded border-gray-300 text-[#F25996] focus:ring-[#F25996]">
+        Select visible unused media
+    </label>
+    <div class="flex items-center gap-3">
+        <span id="bulk-selected-count" class="text-xs font-semibold text-gray-500">0 selected</span>
+        <button type="button" id="bulk-delete-media" disabled class="px-4 py-2 rounded-xl bg-red-600 text-white text-xs font-bold disabled:opacity-40 disabled:cursor-not-allowed hover:bg-red-700 transition">
+            Delete selected
+        </button>
+    </div>
+    <p class="w-full text-[11px] text-gray-500">In-use media cannot be selected or deleted. The server rechecks usage before removing assets.</p>
+</div>
+<?php endif; ?>
+
 <!-- Upload Modal -->
 <div id="upload-modal" class="fixed inset-0 bg-gray-900/50 backdrop-blur-sm z-50 hidden flex items-center justify-center p-4">
     <div class="bg-white rounded-2xl shadow-2xl w-full max-w-md overflow-hidden border border-gray-100">
@@ -160,6 +176,13 @@ foreach ($mediaFiles as $m) {
 
                         <!-- Top-Right Action Button -->
                         <?php if ($this->hasPermission('media_manager', 'delete')): ?>
+                            <label class="absolute top-2 right-12 z-20 rounded-md bg-white/95 p-1.5 shadow cursor-pointer <?= $isUsed ? 'opacity-50 cursor-not-allowed' : '' ?>"
+                                   title="<?= $isUsed ? 'In-use assets cannot be bulk-deleted' : 'Select for bulk deletion' ?>">
+                                <input type="checkbox"
+                                       class="media-select-checkbox h-4 w-4 rounded border-gray-300 text-[#F25996] focus:ring-[#F25996]"
+                                       value="<?= (int)$media['id'] ?>"
+                                       <?= $isUsed ? 'disabled' : '' ?>>
+                            </label>
                             <?php if ($isUsed): ?>
                                 <!-- Locked: In Use -->
                                 <button type="button" 
@@ -339,5 +362,98 @@ function filterByUsage(type) {
     if (noMatchesEl) {
         noMatchesEl.style.display = (visibleCount === 0 && cards.length > 0) ? 'block' : 'none';
     }
+    updateMediaSelection();
+}
+
+function updateMediaSelection() {
+    const checkboxes = Array.from(document.querySelectorAll('.media-select-checkbox'));
+    const selected = checkboxes.filter((checkbox) => checkbox.checked);
+    const visibleSelectable = checkboxes.filter((checkbox) =>
+        !checkbox.disabled && checkbox.closest('.media-card').style.display !== 'none'
+    );
+    const selectedVisible = visibleSelectable.filter((checkbox) => checkbox.checked);
+    const count = document.getElementById('bulk-selected-count');
+    const deleteButton = document.getElementById('bulk-delete-media');
+    const selectVisible = document.getElementById('select-visible-unused');
+
+    if (count) count.textContent = `${selected.length} selected`;
+    if (deleteButton) deleteButton.disabled = selected.length === 0;
+    if (selectVisible) {
+        selectVisible.checked = visibleSelectable.length > 0 &&
+            selectedVisible.length === visibleSelectable.length;
+        selectVisible.indeterminate = selectedVisible.length > 0 &&
+            selectedVisible.length < visibleSelectable.length;
+    }
+}
+
+const selectVisibleUnused = document.getElementById('select-visible-unused');
+if (selectVisibleUnused) {
+    selectVisibleUnused.addEventListener('change', () => {
+        document.querySelectorAll('.media-select-checkbox').forEach((checkbox) => {
+            if (!checkbox.disabled && checkbox.closest('.media-card').style.display !== 'none') {
+                checkbox.checked = selectVisibleUnused.checked;
+            }
+        });
+        updateMediaSelection();
+    });
+}
+
+document.querySelectorAll('.media-select-checkbox').forEach((checkbox) => {
+    checkbox.addEventListener('change', updateMediaSelection);
+});
+updateMediaSelection();
+
+const bulkDeleteButton = document.getElementById('bulk-delete-media');
+if (bulkDeleteButton) {
+    bulkDeleteButton.addEventListener('click', async () => {
+        const selected = Array.from(document.querySelectorAll('.media-select-checkbox:checked'));
+        if (selected.length === 0) return;
+
+        const confirmation = await Swal.fire({
+            title: `Delete ${selected.length} unused asset(s)?`,
+            text: 'Selected assets will be permanently removed. The server will skip any asset that is in use.',
+            icon: 'warning',
+            showCancelButton: true,
+            confirmButtonColor: '#dc2626',
+            cancelButtonColor: '#f3f4f6',
+            confirmButtonText: 'Delete selected',
+            cancelButtonText: 'Cancel',
+            reverseButtons: true
+        });
+        if (!confirmation.isConfirmed) return;
+
+        const formData = new FormData();
+        selected.forEach((checkbox) => formData.append('media_ids[]', checkbox.value));
+
+        try {
+            const response = await fetch('<?= BASE_URL ?>/admin/media/bulk-delete', {
+                method: 'POST',
+                headers: {
+                    'X-Requested-With': 'XMLHttpRequest',
+                    'Accept': 'application/json'
+                },
+                body: formData
+            });
+            const result = await response.json();
+            if (!response.ok || !result.success) {
+                throw new Error(result.message || `Request failed (${response.status}).`);
+            }
+
+            await Swal.fire({
+                title: result.deleted > 0 ? 'Deletion complete' : 'No assets deleted',
+                text: result.message,
+                icon: result.deleted > 0 ? 'success' : 'info',
+                confirmButtonColor: '#F25996'
+            });
+            window.location.reload();
+        } catch (error) {
+            await Swal.fire({
+                title: 'Bulk deletion failed',
+                text: error.message,
+                icon: 'error',
+                confirmButtonColor: '#F25996'
+            });
+        }
+    });
 }
 </script>

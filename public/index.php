@@ -421,6 +421,7 @@ $router->post('/order-modification/respond', 'App\Controllers\Storefront\OrderMo
 // Super Admin Media Manager
 $router->post('/admin/media/upload', 'App\Controllers\Admin\MediaController@upload');
 $router->post('/admin/media/delete', 'App\Controllers\Admin\MediaController@delete');
+$router->post('/admin/media/bulk-delete', 'App\Controllers\Admin\MediaController@bulkDelete');
 
 // CMS Builder Route
 $router->get('/admin/cms/builder', 'App\Controllers\Admin\CmsAdminController@builder');
