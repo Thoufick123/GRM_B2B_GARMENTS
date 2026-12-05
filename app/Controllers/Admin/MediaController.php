@@ -57,6 +57,7 @@ class MediaController extends Controller
         }
 
         $id = (int)($_POST['id'] ?? 0);
+        $forceDelete = ($_POST['force_delete'] ?? '') === '1';
         
         if ($id > 0) {
             $mediaModel = new MediaUpload();
@@ -70,9 +71,9 @@ class MediaController extends Controller
                     return;
                 }
 
-                // Strict usage validation: Assets in active use CANNOT be deleted
+                // In-use assets require an explicit force-delete confirmation from the UI.
                 $usage = $mediaModel->getAssetUsage($media);
-                if ($usage['in_use']) {
+                if ($usage['in_use'] && !$forceDelete) {
                     $detailSummary = !empty($usage['summary']) ? $usage['summary'] : (implode(', ', array_slice($usage['usages'], 0, 3)));
                     $errorMsg = "Cannot delete '{$media['original_filename']}': This media asset is currently in active use ({$detailSummary}). You must remove or replace it in the corresponding item(s) before deleting.";
                     
@@ -87,7 +88,11 @@ class MediaController extends Controller
                 }
 
                 $this->deleteMediaAsset($mediaModel, $media);
-                Session::setFlash('success', "Media asset '{$media['original_filename']}' deleted successfully.");
+                $message = "Media asset '{$media['original_filename']}' deleted successfully.";
+                if ($usage['in_use']) {
+                    $message .= ' Linked products or pages may now show broken images.';
+                }
+                Session::setFlash('success', $message);
             }
         }
 
@@ -119,7 +124,9 @@ class MediaController extends Controller
         $references = $mediaModel->getAllDatabaseMediaReferences();
         $isVendor = Session::get('user_role') === 'vendor';
         $vendorId = (int)Session::get('user_id');
+        $forceDelete = ($_POST['force_delete'] ?? '') === '1';
         $deleted = 0;
+        $deletedInUse = 0;
         $skippedInUse = 0;
         $skippedUnavailable = 0;
 
@@ -131,16 +138,22 @@ class MediaController extends Controller
             }
 
             $usage = $mediaModel->getAssetUsage($media, $references);
-            if ($usage['in_use']) {
+            if ($usage['in_use'] && !$forceDelete) {
                 $skippedInUse++;
                 continue;
             }
 
             $this->deleteMediaAsset($mediaModel, $media);
             $deleted++;
+            if ($usage['in_use']) {
+                $deletedInUse++;
+            }
         }
 
         $message = "Deleted {$deleted} media asset(s).";
+        if ($deletedInUse > 0) {
+            $message .= " Force-deleted {$deletedInUse} in-use asset(s); linked products or pages may show broken images.";
+        }
         if ($skippedInUse > 0) {
             $message .= " Skipped {$skippedInUse} asset(s) still in use.";
         }
@@ -151,6 +164,7 @@ class MediaController extends Controller
         $this->json([
             'success' => true,
             'deleted' => $deleted,
+            'deleted_in_use' => $deletedInUse,
             'skipped_in_use' => $skippedInUse,
             'skipped_unavailable' => $skippedUnavailable,
             'message' => $message

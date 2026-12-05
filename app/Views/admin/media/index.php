@@ -90,8 +90,8 @@ foreach ($mediaFiles as $m) {
 <?php if ($this->hasPermission('media_manager', 'delete')): ?>
 <div id="bulk-media-toolbar" class="mb-6 bg-white rounded-2xl border border-gray-100 shadow-sm p-4 flex flex-wrap items-center justify-between gap-3">
     <label class="inline-flex items-center gap-2 text-sm font-semibold text-gray-700 cursor-pointer">
-        <input type="checkbox" id="select-visible-unused" class="w-4 h-4 rounded border-gray-300 text-[#F25996] focus:ring-[#F25996]">
-        Select visible unused media
+        <input type="checkbox" id="select-visible-media" class="w-4 h-4 rounded border-gray-300 text-[#F25996] focus:ring-[#F25996]">
+        Select all visible media
     </label>
     <div class="flex items-center gap-3">
         <span id="bulk-selected-count" class="text-xs font-semibold text-gray-500">0 selected</span>
@@ -99,7 +99,7 @@ foreach ($mediaFiles as $m) {
             Delete selected
         </button>
     </div>
-    <p class="w-full text-[11px] text-gray-500">In-use media cannot be selected or deleted. The server rechecks usage before removing assets.</p>
+    <p class="w-full text-[11px] text-amber-700">Force-deleting in-use media also removes its file; linked products or pages may show broken images.</p>
 </div>
 <?php endif; ?>
 
@@ -176,33 +176,24 @@ foreach ($mediaFiles as $m) {
 
                         <!-- Top-Right Action Button -->
                         <?php if ($this->hasPermission('media_manager', 'delete')): ?>
-                            <label class="absolute top-2 right-12 z-20 rounded-md bg-white/95 p-1.5 shadow cursor-pointer <?= $isUsed ? 'opacity-50 cursor-not-allowed' : '' ?>"
-                                   title="<?= $isUsed ? 'In-use assets cannot be bulk-deleted' : 'Select for bulk deletion' ?>">
+                            <label class="absolute top-2 right-12 z-20 rounded-md bg-white/95 p-1.5 shadow cursor-pointer"
+                                   title="<?= $isUsed ? 'Select in-use asset for force deletion' : 'Select for deletion' ?>">
                                 <input type="checkbox"
                                        class="media-select-checkbox h-4 w-4 rounded border-gray-300 text-[#F25996] focus:ring-[#F25996]"
-                                       value="<?= (int)$media['id'] ?>"
-                                       <?= $isUsed ? 'disabled' : '' ?>>
+                                       value="<?= (int)$media['id'] ?>">
                             </label>
-                            <?php if ($isUsed): ?>
-                                <!-- Locked: In Use -->
-                                <button type="button" 
-                                        onclick="showInUseAlert(<?= htmlspecialchars(json_encode($media['original_filename'])) ?>, <?= htmlspecialchars(json_encode($usagesList)) ?>)"
-                                        class="absolute top-2 right-2 opacity-0 group-hover:opacity-100 transition-opacity bg-amber-500 hover:bg-amber-600 text-white rounded-full p-1.5 shadow-md backdrop-blur transition-transform hover:scale-110 cursor-pointer z-10" 
-                                        title="Asset is currently in use and cannot be deleted. Click to view references.">
-                                    <svg class="w-3.5 h-3.5" fill="currentColor" viewBox="0 0 20 20"><path fill-rule="evenodd" d="M5 9V7a5 5 0 0110 0v2a2 2 0 012 2v5a2 2 0 01-2 2H5a2 2 0 01-2-2v-5a2 2 0 012-2zm8-2v2H7V7a3 3 0 016 0z" clip-rule="evenodd"/></svg>
+                            <form action="<?= BASE_URL ?>/admin/media/delete" method="POST" class="absolute top-2 right-2 opacity-0 group-hover:opacity-100 transition-opacity z-10">
+                                <input type="hidden" name="id" value="<?= $media['id'] ?>">
+                                <?php if ($isUsed): ?>
+                                    <input type="hidden" name="force_delete" value="1">
+                                <?php endif; ?>
+                                <button type="button"
+                                        onclick="<?= $isUsed ? 'confirmForceDeleteMedia' : 'confirmDeleteMedia' ?>(this, <?= htmlspecialchars(json_encode($media['original_filename']), ENT_QUOTES, 'UTF-8') ?>)"
+                                        class="bg-red-500/90 hover:bg-red-600 text-white rounded-full p-1.5 shadow-md backdrop-blur transition-transform hover:scale-110 cursor-pointer"
+                                        title="<?= $isUsed ? 'Force delete in-use media (may break linked images)' : 'Delete unused media' ?>">
+                                    <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"></path></svg>
                                 </button>
-                            <?php else: ?>
-                                <!-- Deletable: Unused -->
-                                <form action="<?= BASE_URL ?>/admin/media/delete" method="POST" class="absolute top-2 right-2 opacity-0 group-hover:opacity-100 transition-opacity z-10">
-                                    <input type="hidden" name="id" value="<?= $media['id'] ?>">
-                                    <button type="button" 
-                                            onclick="confirmDeleteMedia(this, <?= htmlspecialchars(json_encode($media['original_filename'])) ?>)" 
-                                            class="bg-red-500/90 hover:bg-red-600 text-white rounded-full p-1.5 shadow-md backdrop-blur transition-transform hover:scale-110 cursor-pointer" 
-                                            title="Delete unused media">
-                                        <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"></path></svg>
-                                    </button>
-                                </form>
-                            <?php endif; ?>
+                            </form>
                         <?php endif; ?>
 
                         <!-- Uploader Badge for Admin -->
@@ -336,6 +327,24 @@ function confirmDeleteMedia(btn, filename) {
     });
 }
 
+function confirmForceDeleteMedia(btn, filename) {
+    Swal.fire({
+        title: 'Force delete in-use asset?',
+        text: `Permanently delete "${filename}"? The linked product, category, or page references will remain and may display broken images.`,
+        icon: 'warning',
+        showCancelButton: true,
+        confirmButtonColor: '#dc2626',
+        cancelButtonColor: '#f3f4f6',
+        confirmButtonText: 'Force delete asset',
+        cancelButtonText: 'Cancel',
+        reverseButtons: true
+    }).then((result) => {
+        if (result.isConfirmed) {
+            btn.closest('form').submit();
+        }
+    });
+}
+
 function filterByUsage(type) {
     const cards = document.querySelectorAll('.media-card');
     const tabs = document.querySelectorAll('.usage-filter-btn');
@@ -374,7 +383,7 @@ function updateMediaSelection() {
     const selectedVisible = visibleSelectable.filter((checkbox) => checkbox.checked);
     const count = document.getElementById('bulk-selected-count');
     const deleteButton = document.getElementById('bulk-delete-media');
-    const selectVisible = document.getElementById('select-visible-unused');
+    const selectVisible = document.getElementById('select-visible-media');
 
     if (count) count.textContent = `${selected.length} selected`;
     if (deleteButton) deleteButton.disabled = selected.length === 0;
@@ -386,12 +395,12 @@ function updateMediaSelection() {
     }
 }
 
-const selectVisibleUnused = document.getElementById('select-visible-unused');
-if (selectVisibleUnused) {
-    selectVisibleUnused.addEventListener('change', () => {
+const selectVisibleMedia = document.getElementById('select-visible-media');
+if (selectVisibleMedia) {
+    selectVisibleMedia.addEventListener('change', () => {
         document.querySelectorAll('.media-select-checkbox').forEach((checkbox) => {
-            if (!checkbox.disabled && checkbox.closest('.media-card').style.display !== 'none') {
-                checkbox.checked = selectVisibleUnused.checked;
+            if (checkbox.closest('.media-card').style.display !== 'none') {
+                checkbox.checked = selectVisibleMedia.checked;
             }
         });
         updateMediaSelection();
@@ -409,14 +418,21 @@ if (bulkDeleteButton) {
         const selected = Array.from(document.querySelectorAll('.media-select-checkbox:checked'));
         if (selected.length === 0) return;
 
+        const inUseCount = selected.filter((checkbox) =>
+            checkbox.closest('.media-card').dataset.inUse === '1'
+        ).length;
         const confirmation = await Swal.fire({
-            title: `Delete ${selected.length} unused asset(s)?`,
-            text: 'Selected assets will be permanently removed. The server will skip any asset that is in use.',
+            title: inUseCount > 0
+                ? `Force delete ${selected.length} selected asset(s)?`
+                : `Delete ${selected.length} selected asset(s)?`,
+            text: inUseCount > 0
+                ? `${inUseCount} selected asset(s) are in use. Their files will be deleted, but linked products or pages may show broken images. This cannot be undone.`
+                : 'Selected assets will be permanently removed.',
             icon: 'warning',
             showCancelButton: true,
             confirmButtonColor: '#dc2626',
             cancelButtonColor: '#f3f4f6',
-            confirmButtonText: 'Delete selected',
+            confirmButtonText: inUseCount > 0 ? 'Force delete selected' : 'Delete selected',
             cancelButtonText: 'Cancel',
             reverseButtons: true
         });
@@ -424,6 +440,7 @@ if (bulkDeleteButton) {
 
         const formData = new FormData();
         selected.forEach((checkbox) => formData.append('media_ids[]', checkbox.value));
+        if (inUseCount > 0) formData.append('force_delete', '1');
 
         try {
             const response = await fetch('<?= BASE_URL ?>/admin/media/bulk-delete', {
