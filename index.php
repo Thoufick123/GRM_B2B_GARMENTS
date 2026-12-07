@@ -385,6 +385,7 @@ $router->get('/admin/catalog/products/view', 'App\Controllers\Admin\ProductContr
 $router->post('/admin/catalog/products/store', 'App\Controllers\Admin\ProductController@store');
 $router->post('/admin/catalog/products/update', 'App\Controllers\Admin\ProductController@update');
 $router->post('/admin/catalog/products/delete', 'App\Controllers\Admin\ProductController@delete');
+$router->post('/admin/catalog/products/bulk-delete', 'App\Controllers\Admin\ProductController@bulkDelete');
 $router->post('/admin/catalog/products/delete-image', 'App\Controllers\Admin\ProductController@deleteImage');
 $router->post('/admin/catalog/products/approve', 'App\Controllers\Admin\ProductController@approve');
 $router->post('/admin/catalog/products/reject', 'App\Controllers\Admin\ProductController@reject');

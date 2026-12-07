@@ -99,7 +99,7 @@ $permProdMod = !empty($isCustomize) ? 'customize_products' : 'products';
             <a href="<?= BASE_URL ?>/admin/catalog/products?status=pending<?= !empty($isCustomize) ? '&module=customize' : '' ?>" class="px-4 py-2 rounded-full text-xs font-bold transition-all flex items-center gap-1.5 whitespace-nowrap <?= ($currentStatus === 'pending') ? 'bg-[#F25996] text-white shadow-sm shadow-[#F25996]/30' : 'text-gray-600 hover:bg-gray-100' ?>">
                 <span>⏳ Pending Approval</span>
                 <?php if (!empty($pendingCount) && $pendingCount > 0): ?>
-                    <span class="px-1.5 py-0.5 rounded-full text-[10px] font-black <?= ($currentStatus === 'pending') ? 'bg-white text-[#F25996]' : 'bg-pink-100 text-[#F25996]' ?>">
+                    <span id="pending-tab-count" class="px-1.5 py-0.5 rounded-full text-[10px] font-black <?= ($currentStatus === 'pending') ? 'bg-white text-[#F25996]' : 'bg-pink-100 text-[#F25996]' ?>">
                         <?= $pendingCount ?>
                     </span>
                 <?php endif; ?>
@@ -148,11 +148,36 @@ $permProdMod = !empty($isCustomize) ? 'customize_products' : 'products';
     <!-- Background Decoration -->
     <div class="absolute top-0 left-0 w-full h-96 bg-gradient-to-b from-brand-50/40 to-transparent pointer-events-none -z-10"></div>
 
+    <?php if ($this->hasPermission($permProdMod, 'delete')): ?>
+    <div id="bulk-products-toolbar" class="mb-4 bg-white/90 backdrop-blur rounded-2xl border border-gray-100 shadow-sm px-5 py-3 flex flex-wrap items-center justify-between gap-3">
+        <div class="flex items-center gap-4 flex-wrap">
+            <label class="inline-flex items-center gap-2 text-xs font-bold text-gray-700 cursor-pointer select-none">
+                <input type="checkbox" id="select-page-products" onchange="toggleSelectPageProducts(this.checked)" class="w-4 h-4 rounded border-gray-300 text-brand-600 focus:ring-brand-500 cursor-pointer">
+                <span>Select all on page</span>
+            </label>
+            <button type="button" id="select-all-filtered-btn" onclick="selectAllFilteredProducts()" class="hidden text-xs font-bold text-brand-600 hover:text-brand-700 underline cursor-pointer"></button>
+            <button type="button" id="clear-selection-btn" onclick="clearProductSelection()" class="hidden text-xs font-semibold text-gray-500 hover:text-gray-700 cursor-pointer">Clear selection</button>
+        </div>
+        <div class="flex items-center gap-3">
+            <span id="bulk-products-selected-count" class="text-xs font-semibold text-gray-500">0 selected</span>
+            <button type="button" id="bulk-delete-products-btn" onclick="bulkDeleteSelectedProducts()" disabled class="px-4 py-2 rounded-xl bg-red-600 text-white text-xs font-bold disabled:opacity-40 disabled:cursor-not-allowed hover:bg-red-700 transition shadow-sm flex items-center gap-1.5 cursor-pointer">
+                <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"></path></svg>
+                <span>Delete Selected</span>
+            </button>
+        </div>
+    </div>
+    <?php endif; ?>
+
     <div class="bg-white/80 backdrop-blur-xl rounded-2xl shadow-xl shadow-brand-900/5 border border-white/60 overflow-hidden ring-1 ring-gray-900/5 flex flex-col">
         <div class="overflow-x-auto">
             <table class="w-full text-left border-collapse">
                 <thead>
                     <tr class="bg-gradient-to-r from-gray-50/90 to-white/90 backdrop-blur text-gray-700 text-sm font-bold uppercase tracking-wider border-b border-gray-100 shadow-sm">
+                        <?php if ($this->hasPermission($permProdMod, 'delete')): ?>
+                        <th class="px-4 py-5 w-12">
+                            <input type="checkbox" id="select-all-products" onchange="toggleSelectPageProducts(this.checked)" class="w-4 h-4 rounded border-gray-300 text-brand-600 focus:ring-brand-500 cursor-pointer" title="Select all on this page">
+                        </th>
+                        <?php endif; ?>
                         <th class="px-6 py-5">ID</th>
                         <th class="px-6 py-5"><?= !empty($isCustomize) ? 'Fabric Name' : 'Product Name' ?></th>
                         <th class="px-6 py-5">Category / Sub</th>
@@ -173,8 +198,9 @@ $permProdMod = !empty($isCustomize) ? 'customize_products' : 'products';
             <div class="text-sm text-gray-500">
                 Showing <span id="page-start" class="font-bold text-gray-900">0</span> to <span id="page-end" class="font-bold text-gray-900">0</span> of <span id="total-items" class="font-bold text-gray-900">0</span> results
             </div>
-            <div class="flex space-x-2">
+            <div class="flex items-center space-x-2">
                 <button id="btn-prev" onclick="changePage(-1)" class="px-4 py-2 bg-white border border-gray-200 rounded-lg text-sm font-semibold text-gray-700 hover:bg-gray-50 disabled:opacity-50 disabled:cursor-not-allowed shadow-sm transition-all hover:-translate-y-0.5">Previous</button>
+                <span class="px-3 py-2 text-xs font-bold text-gray-600">Page <span id="current-page-num" class="text-gray-900">1</span> of <span id="total-pages-num" class="text-gray-900">1</span></span>
                 <button id="btn-next" onclick="changePage(1)" class="px-4 py-2 bg-white border border-gray-200 rounded-lg text-sm font-semibold text-gray-700 hover:bg-gray-50 disabled:opacity-50 disabled:cursor-not-allowed shadow-sm transition-all hover:-translate-y-0.5">Next</button>
             </div>
         </div>
@@ -194,6 +220,8 @@ $permProdMod = !empty($isCustomize) ? 'customize_products' : 'products';
         <form id="product-delete-form" action="<?= BASE_URL ?>/admin/catalog/products/delete" method="POST" class="flex space-x-3">
             <input type="hidden" name="id" id="delete-id">
             <input type="hidden" name="module" value="<?= !empty($isCustomize) ? 'customize' : '' ?>">
+            <input type="hidden" name="page" id="delete-page" value="1">
+            <input type="hidden" name="status" value="<?= htmlspecialchars($currentStatus ?? 'all') ?>">
             <button type="button" onclick="document.getElementById('delete-modal').classList.add('hidden')" class="flex-1 px-5 py-2.5 bg-white border border-gray-200 rounded-xl text-sm font-semibold text-gray-700 hover:bg-gray-50 hover:border-gray-300 transition-all shadow-sm">Cancel</button>
             <button type="submit" id="btn-confirm-delete-prod" class="flex-1 px-5 py-2.5 bg-gradient-to-r from-red-600 to-red-500 hover:from-red-500 hover:to-red-400 text-white rounded-xl text-sm font-semibold shadow-lg shadow-red-500/30 transform hover:-translate-y-0.5 transition-all">Yes, Delete</button>
         </form>
@@ -203,11 +231,29 @@ $permProdMod = !empty($isCustomize) ? 'customize_products' : 'products';
 <script>
 function openDeleteModal(id) {
     document.getElementById('delete-id').value = id;
+    const deletePageInput = document.getElementById('delete-page');
+    if (deletePageInput) {
+        deletePageInput.value = String(currentPage);
+    }
     const errDiv = document.getElementById('delete-error-msg');
     if (errDiv) { errDiv.classList.add('hidden'); errDiv.innerText = ''; }
     const btn = document.getElementById('btn-confirm-delete-prod');
     if (btn) { btn.disabled = false; btn.innerHTML = 'Yes, Delete'; }
     document.getElementById('delete-modal').classList.remove('hidden');
+}
+
+function showProductToast(message, icon = 'success') {
+    if (typeof Swal !== 'undefined') {
+        Swal.fire({
+            toast: true,
+            position: 'top-end',
+            icon: icon,
+            title: message,
+            showConfirmButton: false,
+            timer: 3000,
+            timerProgressBar: true
+        });
+    }
 }
 
 document.addEventListener('DOMContentLoaded', () => {
@@ -222,6 +268,7 @@ document.addEventListener('DOMContentLoaded', () => {
             btn.innerHTML = '<svg class="animate-spin -ml-1 mr-2 h-4 w-4 text-white inline" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z"></path></svg> Deleting...';
             
             const formData = new FormData(this);
+            const deletedId = Number(formData.get('id'));
             fetch(this.action, {
                 method: 'POST',
                 headers: {
@@ -236,12 +283,16 @@ document.addEventListener('DOMContentLoaded', () => {
                     return res.json();
                 }
                 window.location.reload();
-                return { success: true };
+                return null;
             })
             .then(data => {
+                if (!data) return;
                 if (data.success) {
                     document.getElementById('delete-modal').classList.add('hidden');
-                    window.location.reload();
+                    btn.disabled = false;
+                    btn.innerHTML = 'Yes, Delete';
+                    removeProductsFromClientState([Number(data.deleted_id || deletedId)]);
+                    showProductToast(data.message || 'Deleted successfully.');
                 } else {
                     btn.disabled = false;
                     btn.innerHTML = 'Yes, Delete';
@@ -261,12 +312,68 @@ document.addEventListener('DOMContentLoaded', () => {
 });
 
 // Client-Side Caching & Pagination Logic
-const allProducts = <?= json_encode($safeProducts, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP) ?>;
+let allProducts = <?= json_encode($safeProducts, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP) ?>;
 let filteredProducts = [...allProducts];
-let currentPage = 1;
+const initialUrlParams = new URLSearchParams(window.location.search);
+let currentPage = Math.max(1, parseInt(initialUrlParams.get('page') || '1', 10) || 1);
 const itemsPerPage = 10;
 const baseUrl = "<?= BASE_URL ?>";
 const isCustomizeMod = <?= !empty($isCustomize) ? 'true' : 'false' ?>;
+const canDeleteProducts = <?= $this->hasPermission($permProdMod, 'delete') ? 'true' : 'false' ?>;
+const selectedProductIds = new Set();
+
+function clampCurrentPage() {
+    const totalPages = Math.max(1, Math.ceil(filteredProducts.length / itemsPerPage));
+    if (currentPage > totalPages) {
+        currentPage = totalPages;
+    }
+    if (currentPage < 1) {
+        currentPage = 1;
+    }
+    return totalPages;
+}
+
+function syncPageQueryParam() {
+    const url = new URL(window.location.href);
+    if (currentPage > 1) {
+        url.searchParams.set('page', String(currentPage));
+    } else {
+        url.searchParams.delete('page');
+    }
+    window.history.replaceState({}, '', url.toString());
+}
+
+function removeProductsFromClientState(deletedIds) {
+    const deletedSet = new Set((deletedIds || []).map(id => Number(id)));
+    if (deletedSet.size === 0) return;
+
+    let removedPendingCount = 0;
+    allProducts = allProducts.filter(p => {
+        const pid = Number(p.id);
+        if (deletedSet.has(pid)) {
+            if (p.approval_status === 'pending') {
+                removedPendingCount++;
+            }
+            selectedProductIds.delete(pid);
+            return false;
+        }
+        return true;
+    });
+
+    if (removedPendingCount > 0) {
+        const badge = document.getElementById('pending-tab-count');
+        if (badge) {
+            const nextCount = Math.max(0, (parseInt(badge.innerText, 10) || 0) - removedPendingCount);
+            if (nextCount === 0) {
+                badge.remove();
+            } else {
+                badge.innerText = String(nextCount);
+            }
+        }
+    }
+
+    filterProducts(false);
+}
 
 function refreshTable() {
     window.location.reload();
@@ -308,7 +415,7 @@ function exportToExcel() {
     document.body.removeChild(link);
 }
 
-function filterProducts() {
+function filterProducts(resetPage = true) {
     const searchVal = document.getElementById('searchInput').value.toLowerCase();
     const statusVal = document.getElementById('statusFilter').value.toLowerCase();
     const sourceEl = document.getElementById('sourceFilter');
@@ -344,17 +451,30 @@ function filterProducts() {
         return matchesSearch && matchesStatus && matchesSource;
     });
     
-    currentPage = 1;
+    if (resetPage) {
+        const filteredIdSet = new Set(filteredProducts.map(p => Number(p.id)));
+        Array.from(selectedProductIds).forEach(pid => {
+            if (!filteredIdSet.has(pid)) {
+                selectedProductIds.delete(pid);
+            }
+        });
+        currentPage = 1;
+    } else {
+        clampCurrentPage();
+    }
     renderTable();
 }
 
 function renderTable() {
+    clampCurrentPage();
+    syncPageQueryParam();
+
     const tbody = document.getElementById('products-table-body');
     tbody.innerHTML = ''; // Clear current rows
 
     if (filteredProducts.length === 0) {
         tbody.innerHTML = `<tr>
-            <td colspan="7" class="px-6 py-16 text-center text-gray-400 font-medium">
+            <td colspan="${canDeleteProducts ? 8 : 7}" class="px-6 py-16 text-center text-gray-400 font-medium">
                 <div class="flex flex-col items-center">
                     <svg class="w-12 h-12 mb-3 text-gray-300" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4"></path></svg>
                     No products found matching your current filter.
@@ -362,6 +482,7 @@ function renderTable() {
             </td>
         </tr>`;
         updatePaginationInfo();
+        updateBulkSelectionUI();
         return;
     }
 
@@ -555,7 +676,12 @@ function renderTable() {
 
         const row = document.createElement('tr');
         row.className = 'group hover:bg-brand-50/20 transition-all duration-300 relative';
+        const isRowSelected = selectedProductIds.has(Number(prod.id));
         row.innerHTML = `
+            ${canDeleteProducts ? `
+            <td class="px-4 py-5 w-12">
+                <input type="checkbox" class="product-select-checkbox w-4 h-4 rounded border-gray-300 text-brand-600 focus:ring-brand-500 cursor-pointer" value="${prod.id}" ${isRowSelected ? 'checked' : ''} onchange="toggleProductSelection(${prod.id}, this.checked)">
+            </td>` : ''}
             <td class="px-6 py-5 text-sm text-gray-400 font-medium group-hover:text-brand-600 transition-colors">#${startIndex + index + 1}</td>
             <td class="px-6 py-5">
                 <div class="flex items-start space-x-4">
@@ -620,10 +746,174 @@ function renderTable() {
     });
 
     updatePaginationInfo();
+    updateBulkSelectionUI();
+}
+
+function getCurrentPageItems() {
+    const startIndex = (currentPage - 1) * itemsPerPage;
+    return filteredProducts.slice(startIndex, startIndex + itemsPerPage);
+}
+
+function toggleProductSelection(id, isChecked) {
+    const pid = Number(id);
+    if (isChecked) {
+        selectedProductIds.add(pid);
+    } else {
+        selectedProductIds.delete(pid);
+    }
+    updateBulkSelectionUI();
+}
+
+function toggleSelectPageProducts(isChecked) {
+    const pageItems = getCurrentPageItems();
+    pageItems.forEach(p => {
+        const pid = Number(p.id);
+        if (isChecked) {
+            selectedProductIds.add(pid);
+        } else {
+            selectedProductIds.delete(pid);
+        }
+    });
+    document.querySelectorAll('.product-select-checkbox').forEach(cb => {
+        cb.checked = isChecked;
+    });
+    updateBulkSelectionUI();
+}
+
+function selectAllFilteredProducts() {
+    filteredProducts.forEach(p => selectedProductIds.add(Number(p.id)));
+    document.querySelectorAll('.product-select-checkbox').forEach(cb => {
+        cb.checked = true;
+    });
+    updateBulkSelectionUI();
+}
+
+function clearProductSelection() {
+    selectedProductIds.clear();
+    document.querySelectorAll('.product-select-checkbox').forEach(cb => {
+        cb.checked = false;
+    });
+    updateBulkSelectionUI();
+}
+
+function updateBulkSelectionUI() {
+    if (!canDeleteProducts) return;
+
+    const pageItems = getCurrentPageItems();
+    const pageSelectedCount = pageItems.filter(p => selectedProductIds.has(Number(p.id))).length;
+    const allPageSelected = pageItems.length > 0 && pageSelectedCount === pageItems.length;
+    const somePageSelected = pageSelectedCount > 0 && pageSelectedCount < pageItems.length;
+
+    ['select-all-products', 'select-page-products'].forEach(elId => {
+        const cb = document.getElementById(elId);
+        if (cb) {
+            cb.checked = allPageSelected;
+            cb.indeterminate = somePageSelected;
+            cb.disabled = pageItems.length === 0;
+        }
+    });
+
+    const countEl = document.getElementById('bulk-products-selected-count');
+    const deleteBtn = document.getElementById('bulk-delete-products-btn');
+    const clearBtn = document.getElementById('clear-selection-btn');
+    const selectFilteredBtn = document.getElementById('select-all-filtered-btn');
+
+    if (countEl) {
+        countEl.textContent = `${selectedProductIds.size} selected`;
+    }
+    if (deleteBtn) {
+        deleteBtn.disabled = selectedProductIds.size === 0;
+    }
+    if (clearBtn) {
+        clearBtn.classList.toggle('hidden', selectedProductIds.size === 0);
+    }
+    if (selectFilteredBtn) {
+        const allFilteredSelected = filteredProducts.length > 0 && filteredProducts.every(p => selectedProductIds.has(Number(p.id)));
+        if (allPageSelected && filteredProducts.length > pageItems.length && !allFilteredSelected) {
+            const label = isCustomizeMod ? 'fabrics' : 'products';
+            selectFilteredBtn.textContent = `Select all ${filteredProducts.length} matching ${label}`;
+            selectFilteredBtn.classList.remove('hidden');
+        } else {
+            selectFilteredBtn.classList.add('hidden');
+        }
+    }
+}
+
+async function bulkDeleteSelectedProducts() {
+    const ids = Array.from(selectedProductIds);
+    if (ids.length === 0) return;
+
+    const itemLabel = isCustomizeMod ? 'fabric(s)' : 'product(s)';
+    let confirmed = false;
+    if (typeof Swal !== 'undefined') {
+        const result = await Swal.fire({
+            title: `Delete ${ids.length} selected ${itemLabel}?`,
+            text: `This will permanently delete the selected ${itemLabel} and cannot be undone.`,
+            icon: 'warning',
+            showCancelButton: true,
+            confirmButtonColor: '#dc2626',
+            cancelButtonColor: '#6b7280',
+            confirmButtonText: 'Yes, Delete Selected',
+            cancelButtonText: 'Cancel',
+            reverseButtons: true
+        });
+        confirmed = !!result.isConfirmed;
+    } else {
+        confirmed = window.confirm(`Delete ${ids.length} selected ${itemLabel}? This action cannot be undone.`);
+    }
+    if (!confirmed) return;
+
+    const deleteBtn = document.getElementById('bulk-delete-products-btn');
+    const originalHtml = deleteBtn ? deleteBtn.innerHTML : '';
+    if (deleteBtn) {
+        deleteBtn.disabled = true;
+        deleteBtn.innerHTML = 'Deleting...';
+    }
+
+    const formData = new FormData();
+    ids.forEach(id => formData.append('product_ids[]', String(id)));
+    if (isCustomizeMod) {
+        formData.append('module', 'customize');
+    }
+
+    try {
+        const response = await fetch(`${baseUrl}/admin/catalog/products/bulk-delete`, {
+            method: 'POST',
+            headers: {
+                'X-Requested-With': 'XMLHttpRequest',
+                'Accept': 'application/json'
+            },
+            body: formData
+        });
+        const result = await response.json();
+        if (!response.ok || !result.success) {
+            throw new Error(result.message || `Bulk delete failed (${response.status}).`);
+        }
+
+        removeProductsFromClientState(result.deleted_ids || ids);
+        showProductToast(result.message || `Deleted ${result.deleted || ids.length} ${itemLabel}.`, (result.skipped > 0 || result.failed > 0) ? 'info' : 'success');
+    } catch (error) {
+        if (typeof Swal !== 'undefined') {
+            Swal.fire({
+                title: 'Bulk delete failed',
+                text: error.message || 'Unable to delete selected items.',
+                icon: 'error',
+                confirmButtonColor: '#F25996'
+            });
+        } else {
+            alert(error.message || 'Unable to delete selected items.');
+        }
+    } finally {
+        if (deleteBtn) {
+            deleteBtn.innerHTML = originalHtml;
+            updateBulkSelectionUI();
+        }
+    }
 }
 
 function updatePaginationInfo() {
     const totalItems = filteredProducts.length;
+    const totalPages = Math.max(1, Math.ceil(totalItems / itemsPerPage));
     const startIndex = (currentPage - 1) * itemsPerPage;
     const endIndex = Math.min(startIndex + itemsPerPage, totalItems);
 
@@ -631,12 +921,18 @@ function updatePaginationInfo() {
     document.getElementById('page-end').innerText = endIndex;
     document.getElementById('total-items').innerText = totalItems;
 
-    document.getElementById('btn-prev').disabled = currentPage === 1;
+    const currentPageEl = document.getElementById('current-page-num');
+    const totalPagesEl = document.getElementById('total-pages-num');
+    if (currentPageEl) currentPageEl.innerText = String(currentPage);
+    if (totalPagesEl) totalPagesEl.innerText = String(totalPages);
+
+    document.getElementById('btn-prev').disabled = currentPage <= 1;
     document.getElementById('btn-next').disabled = endIndex >= totalItems;
 }
 
 function changePage(delta) {
     currentPage += delta;
+    clampCurrentPage();
     renderTable();
 }
 

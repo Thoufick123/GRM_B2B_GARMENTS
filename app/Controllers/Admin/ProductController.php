@@ -1148,11 +1148,13 @@ class ProductController extends Controller
         $module = $_POST['module'] ?? ($_GET['module'] ?? '');
         $isCustomize = ($module === 'customize');
         $this->requirePermission($isCustomize ? 'customize_products' : 'products', 'delete');
-        $redirectUrl = '/admin/catalog/products' . ($isCustomize ? '?module=customize' : '');
+        $page = max(1, (int)($_POST['page'] ?? ($_GET['page'] ?? 1)));
+        $status = trim($_POST['status'] ?? ($_GET['status'] ?? ''));
+        $redirectUrl = $this->buildProductsListUrl($isCustomize, $page, $status);
 
         if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
             if ($this->isJsonRequest()) {
-                $this->json(['success' => false, 'message' => 'Invalid request method.']);
+                $this->json(['success' => false, 'message' => 'Invalid request method.'], 405);
             }
             $this->redirect($redirectUrl);
         }
@@ -1169,7 +1171,7 @@ class ProductController extends Controller
                 $existingProduct = $productModel->findById($id);
                 if (!$existingProduct) {
                     if ($this->isJsonRequest()) {
-                        $this->json(['success' => false, 'message' => 'Product not found.']);
+                        $this->json(['success' => false, 'message' => 'Product not found.'], 404);
                     }
                     Session::setFlash('error', 'Product not found.');
                     $this->redirect($redirectUrl);
@@ -1178,13 +1180,13 @@ class ProductController extends Controller
 
                 if (!$isCustomize && !empty($existingProduct['is_customizable'])) {
                     $isCustomize = true;
-                    $redirectUrl = '/admin/catalog/products?module=customize';
+                    $redirectUrl = $this->buildProductsListUrl(true, $page, $status);
                 }
 
                 $isVendor = (Session::get('user_role') === 'vendor');
                 if ($isVendor && (int)($existingProduct['vendor_id'] ?? 0) !== (int)Session::get('user_id')) {
                     if ($this->isJsonRequest()) {
-                        $this->json(['success' => false, 'message' => 'You do not have permission to delete this product.']);
+                        $this->json(['success' => false, 'message' => 'You do not have permission to delete this product.'], 403);
                     }
                     Session::setFlash('error', 'You do not have permission to delete this product.');
                     $this->redirect($redirectUrl);
@@ -1192,24 +1194,147 @@ class ProductController extends Controller
                 }
 
                 $productModel->delete($id);
-                \Core\Cache::delete('customizable_fabrics_default_v2');
-                \Core\Cache::delete('fabric_customization_fid_' . (int)$id);
-                \Core\Cache::delete('fabric_customization_fid_v3_' . (int)$id);
-                \Core\Cache::delete('fabric_customization_fid_v4_' . (int)$id);
+                $this->clearProductDeleteCaches([$id]);
                 
                 if ($this->isJsonRequest()) {
-                    $this->json(['success' => true, 'message' => ($isCustomize ? 'Fabric' : 'Product') . ' deleted successfully.']);
+                    $this->json([
+                        'success' => true,
+                        'deleted_id' => $id,
+                        'message' => ($isCustomize ? 'Fabric' : 'Product') . ' deleted successfully.'
+                    ]);
                 }
                 Session::setFlash('success', ($isCustomize ? 'Fabric' : 'Product') . ' deleted successfully.');
             } catch (\Exception $e) {
                 if ($this->isJsonRequest()) {
-                    $this->json(['success' => false, 'message' => 'Cannot delete product: ' . $e->getMessage()]);
+                    $this->json(['success' => false, 'message' => 'Cannot delete product: ' . $e->getMessage()], 500);
                 }
                 Session::setFlash('error', 'Cannot delete product: ' . $e->getMessage());
             }
+        } elseif ($this->isJsonRequest()) {
+            $this->json(['success' => false, 'message' => 'Invalid product ID.'], 400);
         }
 
         $this->redirect($redirectUrl);
+    }
+
+    public function bulkDelete()
+    {
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+            $this->json(['success' => false, 'message' => 'Invalid request method.'], 405);
+        }
+
+        $module = $_POST['module'] ?? ($_GET['module'] ?? '');
+        $rawIds = $_POST['product_ids'] ?? null;
+        if ($rawIds === null) {
+            $jsonInput = json_decode(file_get_contents('php://input'), true);
+            if (is_array($jsonInput)) {
+                $rawIds = $jsonInput['product_ids'] ?? ($jsonInput['ids'] ?? []);
+                if ($module === '' && isset($jsonInput['module'])) {
+                    $module = (string)$jsonInput['module'];
+                }
+            }
+        }
+
+        $isCustomize = ($module === 'customize');
+        $this->requirePermission($isCustomize ? 'customize_products' : 'products', 'delete');
+
+        if (!is_array($rawIds)) {
+            $this->json(['success' => false, 'message' => 'Select one or more items to delete.'], 400);
+        }
+
+        $ids = array_values(array_unique(array_filter(array_map('intval', $rawIds), function ($id) {
+            return $id > 0;
+        })));
+
+        if (empty($ids) || count($ids) > 1000) {
+            $this->json(['success' => false, 'message' => 'Select between 1 and 1000 items to delete.'], 400);
+        }
+
+        $productModel = new Product();
+        $isVendor = (Session::get('user_role') === 'vendor');
+        $vendorId = (int)Session::get('user_id');
+        $deletedIds = [];
+        $skipped = 0;
+        $failed = 0;
+        $lastError = '';
+
+        foreach ($ids as $id) {
+            $existingProduct = $productModel->findById($id);
+            if (!$existingProduct) {
+                $skipped++;
+                continue;
+            }
+
+            if ($isVendor && (int)($existingProduct['vendor_id'] ?? 0) !== $vendorId) {
+                $skipped++;
+                continue;
+            }
+
+            $itemIsCustomize = !empty($existingProduct['is_customizable']);
+            if ($itemIsCustomize !== $isCustomize && !$this->hasPermission($itemIsCustomize ? 'customize_products' : 'products', 'delete')) {
+                $skipped++;
+                continue;
+            }
+
+            try {
+                $productModel->delete($id);
+                $deletedIds[] = $id;
+            } catch (\Exception $e) {
+                $failed++;
+                $lastError = $e->getMessage();
+            }
+        }
+
+        if (!empty($deletedIds)) {
+            $this->clearProductDeleteCaches($deletedIds);
+        }
+
+        $deletedCount = count($deletedIds);
+        $label = $isCustomize ? 'fabric(s)' : 'product(s)';
+        $message = "Deleted {$deletedCount} {$label}.";
+        if ($skipped > 0) {
+            $message .= " Skipped {$skipped} missing or unauthorized item(s).";
+        }
+        if ($failed > 0) {
+            $message .= " Failed to delete {$failed} item(s)" . ($lastError ? ": {$lastError}" : '.');
+        }
+
+        $statusCode = $deletedCount > 0 ? 200 : ($failed > 0 ? 500 : 400);
+        $this->json([
+            'success' => $deletedCount > 0,
+            'deleted' => $deletedCount,
+            'deleted_ids' => $deletedIds,
+            'skipped' => $skipped,
+            'failed' => $failed,
+            'message' => $message
+        ], $statusCode);
+    }
+
+    private function buildProductsListUrl(bool $isCustomize, int $page = 1, string $status = ''): string
+    {
+        $params = [];
+        if ($isCustomize) {
+            $params['module'] = 'customize';
+        }
+        if ($status !== '' && $status !== 'all') {
+            $params['status'] = $status;
+        }
+        if ($page > 1) {
+            $params['page'] = $page;
+        }
+        return '/admin/catalog/products' . (!empty($params) ? '?' . http_build_query($params) : '');
+    }
+
+    private function clearProductDeleteCaches(array $productIds): void
+    {
+        \Core\Cache::delete('customizable_fabrics_default_v2');
+        \Core\Cache::deleteByPrefix('pending_prod_count_');
+        foreach ($productIds as $id) {
+            $intId = (int)$id;
+            \Core\Cache::delete('fabric_customization_fid_' . $intId);
+            \Core\Cache::delete('fabric_customization_fid_v3_' . $intId);
+            \Core\Cache::delete('fabric_customization_fid_v4_' . $intId);
+        }
     }
 
     private function parsePostedAttributes(array $postedAttributes): array
