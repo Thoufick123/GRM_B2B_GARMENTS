@@ -63,6 +63,11 @@ class Role extends Model
 
     public function deleteRole(int $id)
     {
+        $role = $this->findById($id);
+        if (!$role) {
+            throw new \Exception("Role not found.");
+        }
+
         // First check if any users are assigned this role
         $stmt = $this->db->prepare("SELECT count(id) as count FROM users WHERE role_id = :id");
         $stmt->execute(['id' => $id]);

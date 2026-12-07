@@ -142,14 +142,7 @@ class Controller
 
         // If not explicitly set, check fallback module
         if (isset($fallbacks[$module])) {
-            $fallbackModule = $fallbacks[$module];
-            if (isset($this->userPermissions[$fallbackModule][$action])) {
-                return !empty($this->userPermissions[$fallbackModule][$action]);
-            }
-            // If the fallback module itself has a fallback (e.g. customize_products -> products)
-            if (isset($fallbacks[$fallbackModule]) && isset($this->userPermissions[$fallbacks[$fallbackModule]][$action])) {
-                return !empty($this->userPermissions[$fallbacks[$fallbackModule]][$action]);
-            }
+            return $this->hasPermission($fallbacks[$module], $action);
         }
 
         return false;

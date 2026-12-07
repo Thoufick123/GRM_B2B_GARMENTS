@@ -133,7 +133,7 @@
                 <span class="inline-flex items-center px-3 py-1.5 rounded-full text-sm font-medium bg-gray-100 text-gray-800">
                     <?= htmlspecialchars($r['name']) ?>
                     <?php if ($this->hasPermission('roles', 'edit')): ?>
-                    <button type="button" onclick="editRole(<?= $r['id'] ?>, '<?= htmlspecialchars(addslashes($r['name'])) ?>', '<?= htmlspecialchars(addslashes($r['permissions'])) ?>')" class="text-blue-500 hover:text-blue-700 ml-2 focus:outline-none transition-colors" title="Edit Role">
+                    <button type="button" onclick="editRole(<?= (int)$r['id'] ?>)" class="text-blue-500 hover:text-blue-700 ml-2 focus:outline-none transition-colors cursor-pointer" title="Edit Role">
                         <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z"></path></svg>
                     </button>
                     <?php endif; ?>
@@ -153,12 +153,14 @@
 <?php endif; ?>
 
 <script>
-const existingRoles = <?= json_encode(array_values(array_map(function($r) {
+const existingRolesData = <?= json_encode(array_values(array_map(function($r) {
     return [
-        'id'   => (int)$r['id'],
-        'name' => strtolower(trim($r['name']))
+        'id' => (int)$r['id'],
+        'name' => $r['name'] ?? '',
+        'normalized_name' => strtolower(trim($r['name'] ?? '')),
+        'permissions' => $r['permissions'] ?? '{}'
     ];
-}, $roles ?? []))) ?>;
+}, $roles ?? [])), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP) ?>;
 
 function checkRoleDuplicate() {
     const nameInput = document.getElementById('role_name');
@@ -186,7 +188,7 @@ function checkRoleDuplicate() {
         return true;
     }
 
-    const match = existingRoles.find(r => r.name === val && r.id !== currentId);
+    const match = existingRolesData.find(r => r.normalized_name === val && r.id !== currentId);
     if (match) {
         errorSpan.textContent = `A role named "${nameInput.value.trim()}" already exists. Role names must be unique.`;
         errorP.classList.remove('hidden');
@@ -202,14 +204,21 @@ function checkRoleDuplicate() {
 }
 
 function validateRoleForm(e) {
+    const nameInput = document.getElementById('role_name');
+    if (!nameInput || !nameInput.value.trim()) {
+        e.preventDefault();
+        return false;
+    }
     if (checkRoleDuplicate()) {
         e.preventDefault();
-        Swal.fire({
-            title: 'Duplicate Role Name',
-            text: `A role with the name "${document.getElementById('role_name').value.trim()}" already exists. Role names must be unique.`,
-            icon: 'warning',
-            confirmButtonColor: '#F25996'
-        });
+        if (typeof Swal !== 'undefined') {
+            Swal.fire({
+                title: 'Duplicate Role Name',
+                text: `A role with the name "${nameInput.value.trim()}" already exists. Role names must be unique.`,
+                icon: 'warning',
+                confirmButtonColor: '#F25996'
+            });
+        }
         return false;
     }
     return true;
@@ -224,13 +233,19 @@ function cancelEditRole() {
     document.getElementById('role_name_error').classList.add('hidden');
     document.getElementById('role_name').classList.remove('border-rose-400', 'focus:ring-rose-500');
     document.getElementById('submit-btn').disabled = false;
-    document.querySelectorAll('input[type="checkbox"]').forEach(cb => cb.checked = false);
+    document.querySelectorAll('input[type="checkbox"]').forEach(cb => {
+        cb.checked = false;
+        cb.indeterminate = false;
+    });
 }
 
-function editRole(id, name, permissionsJson) {
-    document.getElementById('edit_role_id').value = id;
-    document.getElementById('role_name').value = name;
-    document.getElementById('form-title').textContent = 'Edit Role: ' + name;
+function editRole(id) {
+    const role = existingRolesData.find(r => r.id === Number(id));
+    if (!role) return;
+
+    document.getElementById('edit_role_id').value = role.id;
+    document.getElementById('role_name').value = role.name;
+    document.getElementById('form-title').textContent = 'Edit Role: ' + role.name;
     document.getElementById('submit-btn').textContent = 'Update Role';
     document.getElementById('cancel-edit-btn').classList.remove('hidden');
     document.getElementById('role_name_error').classList.add('hidden');
@@ -238,14 +253,17 @@ function editRole(id, name, permissionsJson) {
     document.getElementById('submit-btn').disabled = false;
     
     // Clear all checkboxes
-    document.querySelectorAll('input[type="checkbox"]').forEach(cb => cb.checked = false);
+    document.querySelectorAll('input[type="checkbox"]').forEach(cb => {
+        cb.checked = false;
+        cb.indeterminate = false;
+    });
     
     // Check relevant boxes
-    if (permissionsJson) {
+    if (role.permissions) {
         try {
-            const perms = JSON.parse(permissionsJson);
-            Object.keys(perms).forEach(module => {
-                Object.keys(perms[module]).forEach(action => {
+            const perms = typeof role.permissions === 'string' ? JSON.parse(role.permissions) : role.permissions;
+            Object.keys(perms || {}).forEach(module => {
+                Object.keys(perms[module] || {}).forEach(action => {
                     if (perms[module][action] == 1) {
                         const cb = document.querySelector(`input[name="permissions[${module}][${action}]"]`);
                         if (cb) cb.checked = true;
@@ -254,9 +272,20 @@ function editRole(id, name, permissionsJson) {
             });
         } catch(e) {}
     }
-    
-    // Scroll to top
+
+    syncColumnHeaders();
     window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+
+function syncColumnHeaders() {
+    ['view', 'create', 'edit', 'delete'].forEach(action => {
+        const headerCb = document.querySelector(`input[type="checkbox"][onclick*="toggleColumn('${action}'"]`);
+        if (!headerCb) return;
+        const colBoxes = Array.from(document.querySelectorAll(`input[type="checkbox"][name$="[${action}]"]`));
+        const checkedCount = colBoxes.filter(cb => cb.checked).length;
+        headerCb.checked = colBoxes.length > 0 && checkedCount === colBoxes.length;
+        headerCb.indeterminate = checkedCount > 0 && checkedCount < colBoxes.length;
+    });
 }
 
 function toggleColumn(action, isChecked) {
@@ -265,5 +294,12 @@ function toggleColumn(action, isChecked) {
             cb.checked = isChecked;
         }
     });
+    syncColumnHeaders();
 }
+
+document.addEventListener('DOMContentLoaded', () => {
+    document.querySelectorAll('input[type="checkbox"][name^="permissions["]').forEach(cb => {
+        cb.addEventListener('change', syncColumnHeaders);
+    });
+});
 </script>

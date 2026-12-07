@@ -456,7 +456,7 @@ class User extends Model
 
     public function getStaff()
     {
-        $stmt = $this->db->prepare("SELECT u.*, r.name as custom_role_name FROM users u LEFT JOIN roles r ON u.role_id = r.id WHERE u.role IN ('manager', 'staff') ORDER BY u.created_at DESC");
+        $stmt = $this->db->prepare("SELECT u.*, r.name as custom_role_name, r.permissions as role_permissions FROM users u LEFT JOIN roles r ON u.role_id = r.id WHERE u.role IN ('manager', 'staff') ORDER BY u.created_at DESC");
         $stmt->execute();
         return $stmt->fetchAll();
     }
@@ -480,7 +480,7 @@ class User extends Model
             $params['password_hash'] = password_hash($data['password'], PASSWORD_BCRYPT);
         }
 
-        $sql .= " WHERE id = :id";
+        $sql .= " WHERE id = :id AND role IN ('staff', 'manager')";
         
         $stmt = $this->db->prepare($sql);
         return $stmt->execute($params);

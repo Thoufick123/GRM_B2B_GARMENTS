@@ -237,7 +237,16 @@ class BuyerController extends Controller
         }
 
         $userId = (int)($_POST['user_id'] ?? $input['user_id'] ?? $_GET['id'] ?? 0);
-        $redirectUrl = $_POST['redirect_to'] ?? $input['redirect_to'] ?? (BASE_URL . '/admin/buyers/pending');
+        $rawRedirect = trim((string)($_POST['redirect_to'] ?? $input['redirect_to'] ?? ''));
+        $redirectUrl = '/admin/buyers/pending';
+        if ($rawRedirect !== '') {
+            if (BASE_URL !== '' && strpos($rawRedirect, BASE_URL . '/') === 0) {
+                $rawRedirect = substr($rawRedirect, strlen(BASE_URL));
+            }
+            if (strpos($rawRedirect, '/') === 0 && strpos($rawRedirect, '//') !== 0) {
+                $redirectUrl = $rawRedirect;
+            }
+        }
 
         if (!$userId) {
             if ($isJson) {

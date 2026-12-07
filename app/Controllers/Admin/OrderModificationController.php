@@ -98,8 +98,8 @@ class OrderModificationController extends Controller
      */
     public function create()
     {
-        if (!$this->hasPermission('bill_modifications', 'edit') && !$this->hasPermission('custom_orders', 'edit') && !$this->hasPermission('orders', 'edit')) {
-            $this->requirePermission('bill_modifications', 'edit');
+        if (!$this->hasPermission('bill_modifications', 'create') && !$this->hasPermission('bill_modifications', 'edit') && !$this->hasPermission('custom_orders', 'edit') && !$this->hasPermission('all_orders', 'edit') && !$this->hasPermission('orders', 'edit')) {
+            $this->requirePermission('bill_modifications', 'create');
         }
         $orderNumber = $_GET['order'] ?? null;
         if (!$orderNumber) {
@@ -179,8 +179,8 @@ class OrderModificationController extends Controller
      */
     public function store()
     {
-        if (!$this->hasPermission('bill_modifications', 'edit') && !$this->hasPermission('custom_orders', 'edit') && !$this->hasPermission('orders', 'edit')) {
-            $this->requirePermission('bill_modifications', 'edit');
+        if (!$this->hasPermission('bill_modifications', 'create') && !$this->hasPermission('bill_modifications', 'edit') && !$this->hasPermission('custom_orders', 'edit') && !$this->hasPermission('all_orders', 'edit') && !$this->hasPermission('orders', 'edit')) {
+            $this->requirePermission('bill_modifications', 'create');
         }
         if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
             $this->redirect('/admin/order-modifications');
@@ -496,7 +496,7 @@ class OrderModificationController extends Controller
      */
     public function searchProducts()
     {
-        if (!$this->hasPermission('bill_modifications', 'edit') && !$this->hasPermission('custom_orders', 'edit') && !$this->hasPermission('orders', 'edit')) {
+        if (!$this->hasPermission('bill_modifications', 'create') && !$this->hasPermission('bill_modifications', 'edit') && !$this->hasPermission('custom_orders', 'edit') && !$this->hasPermission('all_orders', 'edit') && !$this->hasPermission('orders', 'edit')) {
             $this->requirePermission('bill_modifications', 'edit');
         }
         header('Content-Type: application/json');
@@ -658,7 +658,7 @@ class OrderModificationController extends Controller
      */
     public function getSubcategories()
     {
-        if (!$this->hasPermission('bill_modifications', 'edit') && !$this->hasPermission('custom_orders', 'edit') && !$this->hasPermission('orders', 'edit')) {
+        if (!$this->hasPermission('bill_modifications', 'create') && !$this->hasPermission('bill_modifications', 'edit') && !$this->hasPermission('custom_orders', 'edit') && !$this->hasPermission('all_orders', 'edit') && !$this->hasPermission('orders', 'edit')) {
             $this->requirePermission('bill_modifications', 'edit');
         }
         header('Content-Type: application/json');

@@ -1284,7 +1284,7 @@ class OrderController extends Controller
                 exit;
             }
             Session::setFlash('error', 'No order specified for deletion.');
-            $this->redirect(BASE_URL . '/admin/orders');
+            $this->redirect('/admin/orders');
             return;
         }
 
@@ -1329,6 +1329,6 @@ class OrderController extends Controller
             Session::setFlash('error', $errMsg);
         }
 
-        $this->redirect(BASE_URL . '/admin/orders');
+        $this->redirect('/admin/orders');
     }
 }

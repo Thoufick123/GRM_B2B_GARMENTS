@@ -65,7 +65,7 @@
     <p class="text-sm text-sky-800 font-medium flex-1">
         <strong><?= $approvedCount ?> approved request<?= $approvedCount !== 1 ? 's' : '' ?></strong> <?= $approvedCount !== 1 ? 'are' : 'is' ?> ready for refund processing.
     </p>
-    <?php if ($this->hasPermission('all_cancellations', 'edit') || $this->hasPermission('cancellations', 'edit')): ?>
+    <?php if ($this->hasPermission('all_cancellations', 'edit') || $this->hasPermission('refunds', 'edit')): ?>
     <a href="<?= BASE_URL ?>/admin/cancellations/refunds" class="px-4 py-1.5 bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold rounded-lg transition-colors flex-shrink-0">
         Process Refunds →
     </a>
@@ -238,7 +238,7 @@
                                     </button>
                                     <?php endif; ?>
                                 <?php elseif ($normStatus === 'processing'): ?>
-                                    <?php if ($this->hasPermission('cancellations', 'edit') || $this->hasPermission('all_cancellations', 'edit')): ?>
+                                    <?php if ($this->hasPermission('refunds', 'edit') || $this->hasPermission('all_cancellations', 'edit')): ?>
                                     <a href="<?= BASE_URL ?>/admin/cancellations/refunds"
                                        class="px-3 py-1.5 bg-sky-50 hover:bg-sky-100 text-sky-700 border border-sky-200 text-xs font-bold rounded-lg transition-colors">
                                         → Process Refund

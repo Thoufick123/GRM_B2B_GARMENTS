@@ -82,7 +82,7 @@
             </div>
         </div>
 
-        <div id="custom-permissions-section" class="mt-8 <?= (isset($staff) && empty($staff['role_id']) && !empty($staff['permissions'])) ? '' : 'hidden' ?>">
+        <div id="custom-permissions-section" class="mt-8 <?= (isset($staff) && empty($staff['role_id']) && $staff['permissions'] !== null) ? '' : 'hidden' ?>">
             <div class="flex items-center justify-between border-b border-gray-100 pb-2 mb-4">
                 <h3 class="text-lg font-bold text-gray-900">Module Permissions Overview</h3>
                 <button type="button" id="edit-permissions-btn" class="hidden text-sm bg-gray-100 hover:bg-gray-200 text-gray-700 font-bold py-1 px-3 rounded-lg transition-colors flex items-center">
@@ -193,8 +193,8 @@ document.addEventListener('DOMContentLoaded', function() {
     const helperText = document.getElementById('permissions-helper-text');
     
     // Pass PHP variables to JS
-    const rolesData = <?= json_encode($roles ?? []) ?>;
-    const customPermissions = <?= json_encode($existingPermissions ?? []) ?>;
+    const rolesData = <?= json_encode($roles ?? [], JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP) ?>;
+    const customPermissions = <?= json_encode($existingPermissions ?? [], JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP) ?>;
     
     function updatePermissionsUI() {
         const selectedValue = roleSelect.value;
@@ -245,6 +245,7 @@ document.addEventListener('DOMContentLoaded', function() {
                 }
             });
         }
+        syncColumnHeaders();
     }
 
     if (roleSelect && customSection) {
@@ -252,6 +253,12 @@ document.addEventListener('DOMContentLoaded', function() {
         // Initialize on load
         updatePermissionsUI();
     }
+
+    checkboxes.forEach(cb => {
+        if (cb.name && cb.name.startsWith('permissions[')) {
+            cb.addEventListener('change', syncColumnHeaders);
+        }
+    });
     
     if (editBtn) {
         editBtn.addEventListener('click', function() {
@@ -263,9 +270,22 @@ document.addEventListener('DOMContentLoaded', function() {
             checkboxes.forEach(cb => {
                 cb.disabled = false;
             });
+            syncColumnHeaders();
         });
     }
 });
+
+    function syncColumnHeaders() {
+        ['view', 'create', 'edit', 'delete'].forEach(action => {
+            const headerCb = document.querySelector(`input[type="checkbox"][onclick*="toggleColumn('${action}'"]`);
+            if (!headerCb) return;
+            const colBoxes = Array.from(document.querySelectorAll(`input[type="checkbox"][name$="[${action}]"]`));
+            const checkedCount = colBoxes.filter(cb => cb.checked).length;
+            headerCb.checked = colBoxes.length > 0 && checkedCount === colBoxes.length;
+            headerCb.indeterminate = checkedCount > 0 && checkedCount < colBoxes.length;
+            headerCb.disabled = colBoxes.length > 0 && colBoxes.every(cb => cb.disabled);
+        });
+    }
 
     function toggleColumn(action, isChecked) {
         document.querySelectorAll(`input[type="checkbox"][name$="[${action}]"]`).forEach(cb => {
@@ -273,6 +293,7 @@ document.addEventListener('DOMContentLoaded', function() {
                 cb.checked = isChecked;
             }
         });
+        syncColumnHeaders();
     }
 
     function togglePasswordVisibility() {

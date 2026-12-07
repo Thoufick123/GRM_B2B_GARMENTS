@@ -13,13 +13,13 @@ class StaffController extends Controller
             'dashboard' => ['label' => 'Dashboard Overview', 'actions' => ['view']],
         ],
         'Buyers' => [
-            'all_buyers' => ['label' => 'All Buyers', 'actions' => ['view', 'edit']],
-            'pending_buyers' => ['label' => 'Pending Buyers', 'actions' => ['view', 'edit']],
+            'all_buyers' => ['label' => 'All Buyers', 'actions' => ['view', 'edit', 'delete']],
+            'pending_buyers' => ['label' => 'Pending Buyers', 'actions' => ['view', 'edit', 'delete']],
         ],
         'Orders' => [
-            'all_orders' => ['label' => 'All Orders', 'actions' => ['view', 'edit']],
+            'all_orders' => ['label' => 'All Orders', 'actions' => ['view', 'edit', 'delete']],
             'pending_payments' => ['label' => 'Pending Payments', 'actions' => ['view', 'edit']],
-            'bill_modifications' => ['label' => 'Bill Modifications', 'actions' => ['view', 'edit']],
+            'bill_modifications' => ['label' => 'Bill Modifications', 'actions' => ['view', 'create', 'edit']],
             'packing_videos' => ['label' => 'Packing Videos & Backup', 'actions' => ['view', 'edit']],
             'packing_slip_config' => ['label' => 'Packing Slip Config', 'actions' => ['view', 'edit']],
         ],
@@ -78,7 +78,7 @@ class StaffController extends Controller
             'media_manager' => ['label' => 'Media Manager', 'actions' => ['view', 'create', 'delete']],
         ],
         'Settings' => [
-            'settings' => ['label' => 'System & Backup Settings', 'actions' => ['view', 'edit']],
+            'settings' => ['label' => 'System & Backup Settings', 'actions' => ['view', 'create', 'edit', 'delete']],
         ],
         'Vendors' => [
             'vendor_analytics' => ['label' => 'Vendor Revenue Analytics', 'actions' => ['view', 'edit']],
@@ -90,7 +90,7 @@ class StaffController extends Controller
         ],
         'Finance' => [
             'payments' => ['label' => 'Payments & Wallet', 'actions' => ['view', 'edit']],
-            'withdrawals' => ['label' => 'Withdrawal Requests & Payouts', 'actions' => ['view', 'edit']],
+            'withdrawals' => ['label' => 'Withdrawal Requests & Payouts', 'actions' => ['view', 'create', 'edit']],
             'commissions' => ['label' => 'Commission Settings', 'actions' => ['view', 'create', 'edit']],
             'transactions' => ['label' => 'Financial Ledger & Transactions', 'actions' => ['view']],
         ],
@@ -142,8 +142,16 @@ class StaffController extends Controller
     public function store()
     {
         $this->requirePermission('staff_management', 'create');
-        $roleId = $_POST['role_id'] ?? null;
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+            $this->redirect('/admin/staff');
+        }
+
+        $roleId = trim((string)($_POST['role_id'] ?? ''));
         $isCustom = ($roleId === 'custom');
+        $status = $_POST['status'] ?? 'active';
+        if (!in_array($status, ['active', 'deactivated', 'blocked'], true)) {
+            $status = 'active';
+        }
         
         $data = [
             'name' => trim($_POST['name'] ?? ''),
@@ -151,15 +159,33 @@ class StaffController extends Controller
             'phone' => trim($_POST['phone'] ?? ''),
             'password' => $_POST['password'] ?? '',
             'role' => 'staff', // Base role
-            'role_id' => $isCustom ? null : $roleId, // Custom RBAC role
-            'status' => $_POST['status'] ?? 'active',
+            'role_id' => $isCustom ? null : (int)$roleId, // Custom RBAC role
+            'status' => $status,
             'permissions' => $isCustom ? $this->sanitizePermissions($_POST['permissions'] ?? []) : null
         ];
 
         // Validation
-        if (empty($data['name']) || empty($data['email']) || empty($data['password']) || empty($roleId)) {
+        if (empty($data['name']) || empty($data['email']) || empty($data['password']) || $roleId === '') {
             Session::setFlash('error', 'Name, email, password, and Role are required.');
             $this->redirect('/admin/staff/create');
+        }
+
+        if (!filter_var($data['email'], FILTER_VALIDATE_EMAIL)) {
+            Session::setFlash('error', 'Please enter a valid email address.');
+            $this->redirect('/admin/staff/create');
+        }
+
+        if ($data['phone'] !== '' && !preg_match('/^[0-9]{10}$/', $data['phone'])) {
+            Session::setFlash('error', 'Phone number must be exactly 10 digits.');
+            $this->redirect('/admin/staff/create');
+        }
+
+        if (!$isCustom) {
+            $roleModel = new Role();
+            if ((int)$roleId <= 0 || !$roleModel->findById((int)$roleId)) {
+                Session::setFlash('error', 'Selected role does not exist.');
+                $this->redirect('/admin/staff/create');
+            }
         }
 
         $userModel = new User();
@@ -215,33 +241,73 @@ class StaffController extends Controller
     public function update()
     {
         $this->requirePermission('staff_management', 'edit');
-        $id = $_POST['id'] ?? null;
-        if (!$id) {
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
             $this->redirect('/admin/staff');
         }
 
-        $roleId = $_POST['role_id'] ?? null;
+        $id = (int)($_POST['id'] ?? 0);
+        if ($id <= 0) {
+            $this->redirect('/admin/staff');
+        }
+
+        $userModel = new User();
+        $targetUser = $userModel->findById($id);
+        if (!$targetUser || !in_array($targetUser['role'], ['manager', 'staff'], true)) {
+            Session::setFlash('error', 'Staff member not found.');
+            $this->redirect('/admin/staff');
+        }
+
+        $roleId = trim((string)($_POST['role_id'] ?? ''));
         $isCustom = ($roleId === 'custom');
+        $status = $_POST['status'] ?? 'active';
+        if (!in_array($status, ['active', 'deactivated', 'blocked'], true)) {
+            $status = $targetUser['status'] ?? 'active';
+        }
+        if ($id === (int)Session::get('user_id') && $status !== 'active') {
+            Session::setFlash('error', 'You cannot deactivate or block your own account.');
+            $this->redirect('/admin/staff/edit?id=' . $id);
+        }
 
         $data = [
             'name' => trim($_POST['name'] ?? ''),
             'email' => trim($_POST['email'] ?? ''),
             'phone' => trim($_POST['phone'] ?? ''),
             'role' => 'staff',
-            'role_id' => $isCustom ? null : $roleId,
-            'status' => $_POST['status'] ?? 'active',
+            'role_id' => $isCustom ? null : (int)$roleId,
+            'status' => $status,
             'permissions' => $isCustom ? $this->sanitizePermissions($_POST['permissions'] ?? []) : null
         ];
+
+        if (empty($data['name']) || empty($data['email']) || $roleId === '') {
+            Session::setFlash('error', 'Name, email, and Role are required.');
+            $this->redirect('/admin/staff/edit?id=' . $id);
+        }
+
+        if (!filter_var($data['email'], FILTER_VALIDATE_EMAIL)) {
+            Session::setFlash('error', 'Please enter a valid email address.');
+            $this->redirect('/admin/staff/edit?id=' . $id);
+        }
+
+        if ($data['phone'] !== '' && !preg_match('/^[0-9]{10}$/', $data['phone'])) {
+            Session::setFlash('error', 'Phone number must be exactly 10 digits.');
+            $this->redirect('/admin/staff/edit?id=' . $id);
+        }
+
+        if (!$isCustom) {
+            $roleModel = new Role();
+            if ((int)$roleId <= 0 || !$roleModel->findById((int)$roleId)) {
+                Session::setFlash('error', 'Selected role does not exist.');
+                $this->redirect('/admin/staff/edit?id=' . $id);
+            }
+        }
         
         if (!empty($_POST['password'])) {
             $data['password'] = $_POST['password'];
         }
 
-        $userModel = new User();
-        
         // Check if another user has this email
         $existing = $userModel->findByEmail($data['email']);
-        if ($existing && $existing['id'] != $id) {
+        if ($existing && (int)$existing['id'] !== $id) {
             Session::setFlash('error', 'Email already in use by another user.');
             $this->redirect('/admin/staff/edit?id=' . $id);
         }
@@ -259,17 +325,27 @@ class StaffController extends Controller
     public function delete()
     {
         $this->requirePermission('staff_management', 'delete');
-        $id = $_POST['id'] ?? null;
-        if (!$id) {
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+            $this->redirect('/admin/staff');
+        }
+
+        $id = (int)($_POST['id'] ?? 0);
+        if ($id <= 0) {
             $this->redirect('/admin/staff');
         }
         
-        if ($id == Session::get('user_id')) {
+        if ($id === (int)Session::get('user_id')) {
             Session::setFlash('error', 'You cannot delete yourself.');
             $this->redirect('/admin/staff');
         }
 
         $userModel = new User();
+        $targetUser = $userModel->findById($id);
+        if (!$targetUser || !in_array($targetUser['role'], ['manager', 'staff'], true)) {
+            Session::setFlash('error', 'Staff member not found.');
+            $this->redirect('/admin/staff');
+        }
+
         try {
             $userModel->deleteUser($id);
             Session::setFlash('success', 'Staff member deleted successfully.');
@@ -282,52 +358,44 @@ class StaffController extends Controller
 
     public function toggleStatus()
     {
-        ini_set('display_errors', 0);
-        file_put_contents(BASE_PATH . '/scratch/toggle_log.txt', "toggleStatus called\n", FILE_APPEND);
-        
+        $this->requirePermission('staff_management', 'edit');
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+            $this->json(['success' => false, 'message' => 'Invalid request method.'], 405);
+        }
+
         try {
-            $this->requirePermission('staff_management', 'edit');
-            file_put_contents(BASE_PATH . '/scratch/toggle_log.txt', "Permission passed\n", FILE_APPEND);
-            
-            header('Content-Type: application/json');
-            
-            $raw  = file_get_contents('php://input');
-            file_put_contents(BASE_PATH . '/scratch/toggle_log.txt', "Raw input: $raw\n", FILE_APPEND);
-            
+            $raw = file_get_contents('php://input');
             $data = json_decode($raw, true);
-            $id     = $data['id'] ?? null;
-            $status = $data['status'] ?? null;
-            
-            if (!$id || !in_array($status, ['active', 'deactivated'])) {
-                ob_clean();
-                file_put_contents(BASE_PATH . '/scratch/toggle_log.txt', "Invalid input\n", FILE_APPEND);
-                echo json_encode(['success' => false, 'message' => 'Invalid input']);
-                return;
+            $id = (int)($data['id'] ?? $_POST['id'] ?? 0);
+            $status = $data['status'] ?? $_POST['status'] ?? null;
+
+            if ($id <= 0 || !in_array($status, ['active', 'deactivated', 'blocked'], true)) {
+                if (ob_get_length()) ob_clean();
+                $this->json(['success' => false, 'message' => 'Invalid input'], 400);
             }
-            
-            if ($id == Session::get('user_id')) {
-                ob_clean();
-                file_put_contents(BASE_PATH . '/scratch/toggle_log.txt', "Own status error\n", FILE_APPEND);
-                echo json_encode(['success' => false, 'message' => 'You cannot change your own status.']);
-                return;
+
+            if ($id === (int)Session::get('user_id')) {
+                if (ob_get_length()) ob_clean();
+                $this->json(['success' => false, 'message' => 'You cannot change your own status.'], 400);
             }
-            
-            $db   = \Core\Database::getInstance();
-            file_put_contents(BASE_PATH . '/scratch/toggle_log.txt', "DB connected\n", FILE_APPEND);
-            
+
+            $userModel = new User();
+            $targetUser = $userModel->findById($id);
+            if (!$targetUser || !in_array($targetUser['role'], ['staff', 'manager'], true)) {
+                if (ob_get_length()) ob_clean();
+                $this->json(['success' => false, 'message' => 'Staff member not found.'], 404);
+            }
+
+            $db = \Core\Database::getInstance();
             $stmt = $db->prepare("UPDATE users SET status = ? WHERE id = ? AND role IN ('staff','manager')");
             $stmt->execute([$status, $id]);
-            ob_clean();
-            
-            file_put_contents(BASE_PATH . '/scratch/toggle_log.txt', "Success\n", FILE_APPEND);
-            echo json_encode(['success' => true]);
-            
+
+            if (ob_get_length()) ob_clean();
+            $this->json(['success' => true, 'status' => $status]);
         } catch (\Throwable $e) {
-            ob_clean();
-            file_put_contents(BASE_PATH . '/scratch/toggle_log.txt', "Exception: " . $e->getMessage() . "\n", FILE_APPEND);
-            echo json_encode(['success' => false, 'message' => 'Server error: ' . $e->getMessage()]);
+            if (ob_get_length()) ob_clean();
+            $this->json(['success' => false, 'message' => 'Server error: ' . $e->getMessage()], 500);
         }
-        return;
     }
 
     // --- RBAC Role Management ---
@@ -347,7 +415,11 @@ class StaffController extends Controller
 
     public function storeRole()
     {
-        $roleId = $_POST['role_id'] ?? null;
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+            $this->redirect('/admin/staff/roles');
+        }
+
+        $roleId = !empty($_POST['role_id']) ? (int)$_POST['role_id'] : null;
         if ($roleId) {
             $this->requirePermission('roles', 'edit');
         } else {
@@ -364,9 +436,14 @@ class StaffController extends Controller
         }
 
         $roleModel = new Role();
+        if ($roleId && !$roleModel->findById($roleId)) {
+            Session::setFlash('error', 'Role not found.');
+            $this->redirect('/admin/staff/roles');
+            return;
+        }
 
         // Prevent duplicate role name (case-insensitive check)
-        $existing = $roleModel->findByName($roleName, $roleId ? (int)$roleId : null);
+        $existing = $roleModel->findByName($roleName, $roleId);
         if ($existing) {
             Session::setFlash('error', "A role named '" . htmlspecialchars($roleName) . "' already exists. Please choose a different role name.");
             $this->redirect('/admin/staff/roles');
@@ -404,9 +481,12 @@ class StaffController extends Controller
     public function deleteRole()
     {
         $this->requirePermission('roles', 'delete');
-        $id = $_POST['id'] ?? null;
-        
-        if (!$id) {
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+            $this->redirect('/admin/staff/roles');
+        }
+
+        $id = (int)($_POST['id'] ?? 0);
+        if ($id <= 0) {
             $this->redirect('/admin/staff/roles');
         }
 
