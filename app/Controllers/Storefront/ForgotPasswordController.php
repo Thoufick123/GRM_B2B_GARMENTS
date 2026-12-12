@@ -234,17 +234,31 @@ class ForgotPasswordController extends Controller
 
         if ($channel === 'whatsapp') {
             $userPhone = $user['phone'] ?? $lookupPhone;
+            $sent = false;
             try {
                 $smsService = new \App\Services\SmsQuickerService();
-                $smsService->sendWhatsApp($userPhone, "Your {$appName} password reset code is {$otp}. Valid for 60 seconds.");
+                $sent = $smsService->sendResetPasswordOtp($userPhone, $otp, $user['name'] ?? '');
             } catch (\Throwable $e) {
-                error_log("[Reset OTP WhatsApp Error] " . $e->getMessage());
+                error_log("[Reset OTP SMS/WhatsApp Error] " . $e->getMessage());
             }
 
+            if (!$sent) {
+                $err = 'Failed to send OTP to your mobile number. Please try again or use the Email option.';
+                if ($isJson) {
+                    header('Content-Type: application/json');
+                    echo json_encode(['success' => false, 'message' => $err]);
+                    exit;
+                }
+                Session::setFlash('error', $err);
+                $this->redirect('/forgot-password');
+                return;
+            }
+
+            $activeChannel = (defined('SMSQUICKER_WHATSAPP_ACCOUNT') && !empty(SMSQUICKER_WHATSAPP_ACCOUNT)) ? 'whatsapp' : 'sms';
             Session::set('reset_email', $email);
-            Session::set('reset_channel', 'whatsapp');
+            Session::set('reset_channel', $activeChannel);
             Session::set('reset_phone', $userPhone);
-            Session::setFlash('success', "OTP has been sent to your WhatsApp number (+91 {$userPhone})!");
+            Session::setFlash('success', "OTP has been sent to your mobile number (+91 {$userPhone})!");
             if ($isJson) {
                 header('Content-Type: application/json');
                 echo json_encode(['success' => true, 'redirect' => BASE_URL . '/verify-otp']);

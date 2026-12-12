@@ -80,7 +80,7 @@ define('RAZORPAY_KEY_SECRET', $envVars['RAZORPAY_KEY_SECRET'] ?? 'YourKeySecretH
 define('RAZORPAY_CURRENCY', $envVars['RAZORPAY_CURRENCY'] ?? 'INR');
 
 // SMSQuicker Configuration (Active SMS & WhatsApp Gateway)
-define('SMSQUICKER_API_URL', $envVars['SMSQUICKER_API_URL'] ?? 'https://www.smsquicker.com/api/send/sms');
+define('SMSQUICKER_API_URL', $envVars['SMSQUICKER_API_URL'] ?? 'https://smsquicker.com/api/send/sms');
 define('SMSQUICKER_API_KEY', $envVars['SMSQUICKER_API_KEY'] ?? '');
 define('SMSQUICKER_MODE', $envVars['SMSQUICKER_MODE'] ?? 'devices');
 define('SMSQUICKER_DEVICE_ID', $envVars['SMSQUICKER_DEVICE_ID'] ?? '');

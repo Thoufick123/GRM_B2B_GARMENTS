@@ -455,21 +455,34 @@ class AuthController extends Controller
         Session::set('otp_generated_at', time());
 
         // Send OTP via SMSQuicker & EmailService
+        $smsSent = false;
         try {
             $smsService = new \App\Services\SmsQuickerService();
-            $smsService->sendRegisterOtp($phone, $otp, $name);
+            $smsSent = $smsService->sendRegisterOtp($phone, $otp, $name);
         } catch (\Throwable $e) {
             error_log("[Register OTP SMS Error] " . $e->getMessage());
         }
 
+        $emailSent = false;
         try {
             $emailService = new \App\Services\EmailService();
-            $emailService->sendOtpEmail($email, $otp, $name);
+            $emailSent = $emailService->sendOtpEmail($email, $otp, $name);
         } catch (\Throwable $e) {
             error_log("[Register OTP Email Error] " . $e->getMessage());
         }
 
-        Session::setFlash('success', "OTP has been sent to your mobile number ({$phone}) via WhatsApp / SMS!");
+        if (!$smsSent && !$emailSent) {
+            Session::setFlash('error', 'Failed to send OTP via SMS and Email. Please try again.');
+            $this->redirect('/register');
+        }
+
+        if ($smsSent && $emailSent) {
+            Session::setFlash('success', "OTP has been sent to your mobile number ({$phone}) and email ({$email})!");
+        } elseif ($smsSent) {
+            Session::setFlash('success', "OTP has been sent to your mobile number ({$phone}) via WhatsApp / SMS!");
+        } else {
+            Session::setFlash('success', "OTP has been sent to your email ({$email}). (SMS delivery was unavailable)");
+        }
         $this->redirect('/register/verify');
     }
 
@@ -659,25 +672,38 @@ class AuthController extends Controller
         $phone = $regData['phone'] ?? '';
 
         // Send new OTP via SMSQuicker & EmailService
+        $smsSent = false;
         try {
             if (!empty($phone)) {
                 $smsService = new \App\Services\SmsQuickerService();
-                $smsService->sendResendOtp($phone, $newOtp, $name);
+                $smsSent = $smsService->sendResendOtp($phone, $newOtp, $name);
             }
         } catch (\Throwable $e) {
             error_log("[Resend OTP SMS Error] " . $e->getMessage());
         }
 
+        $emailSent = false;
         try {
             $emailService = new \App\Services\EmailService();
-            $emailService->sendOtpEmail($email, $newOtp, $name);
+            $emailSent = $emailService->sendOtpEmail($email, $newOtp, $name);
         } catch (\Throwable $e) {
             error_log("[Resend OTP Email Error] " . $e->getMessage());
         }
 
+        if (!$smsSent && !$emailSent) {
+            Session::setFlash('error', 'Failed to send a new OTP via SMS and Email. Please try again.');
+            $this->redirect('/register/verify');
+        }
+
         Session::set('otp_resend_count', $resendCount + 1);
         Session::set('otp_last_resend_time', time());
-        Session::setFlash('success', "A new OTP has been sent to your mobile number via WhatsApp / SMS!");
+        if ($smsSent && $emailSent) {
+            Session::setFlash('success', 'A new OTP has been sent to your mobile number and email!');
+        } elseif ($smsSent) {
+            Session::setFlash('success', 'A new OTP has been sent to your mobile number via WhatsApp / SMS!');
+        } else {
+            Session::setFlash('success', "A new OTP has been sent to your email ({$email}). (SMS delivery was unavailable)");
+        }
         $this->redirect('/register/verify');
     }
 

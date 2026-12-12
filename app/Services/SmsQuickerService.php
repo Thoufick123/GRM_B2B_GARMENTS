@@ -15,7 +15,7 @@ class SmsQuickerService
     {
         $this->apiUrl          = defined('SMSQUICKER_API_URL') && !empty(SMSQUICKER_API_URL) 
             ? SMSQUICKER_API_URL 
-            : 'https://www.smsquicker.com/api/send/sms';
+            : 'https://smsquicker.com/api/send/sms';
         $this->apiKey          = defined('SMSQUICKER_API_KEY') ? SMSQUICKER_API_KEY : '';
         $this->mode            = defined('SMSQUICKER_MODE') ? SMSQUICKER_MODE : 'devices';
         $this->deviceId        = defined('SMSQUICKER_DEVICE_ID') ? SMSQUICKER_DEVICE_ID : '';
@@ -30,14 +30,7 @@ class SmsQuickerService
     public function sendRegisterOtp(string $phone, string $otp, string $name = ''): bool
     {
         $appName = defined('APP_NAME') ? APP_NAME : 'GRM B2B';
-        $message = "Your {$appName} code is {$otp}";
-        
-        $waSent = false;
-        if (!empty($this->whatsappAccount)) {
-            $waSent = $this->sendWhatsApp($phone, $message);
-        }
-        $smsSent = $this->sendSms($phone, $message);
-        return $waSent || $smsSent;
+        return $this->sendOtpWithFallback($phone, "Your {$appName} code is {$otp}");
     }
 
     /**
@@ -46,14 +39,7 @@ class SmsQuickerService
     public function sendResendOtp(string $phone, string $otp, string $name = ''): bool
     {
         $appName = defined('APP_NAME') ? APP_NAME : 'GRM B2B';
-        $message = "Your new {$appName} code is {$otp}";
-        
-        $waSent = false;
-        if (!empty($this->whatsappAccount)) {
-            $waSent = $this->sendWhatsApp($phone, $message);
-        }
-        $smsSent = $this->sendSms($phone, $message);
-        return $waSent || $smsSent;
+        return $this->sendOtpWithFallback($phone, "Your new {$appName} code is {$otp}");
     }
 
     /**
@@ -62,14 +48,79 @@ class SmsQuickerService
     public function sendResetPasswordOtp(string $phone, string $otp, string $name = ''): bool
     {
         $appName = defined('APP_NAME') ? APP_NAME : 'GRM B2B';
-        $message = "Your {$appName} reset code is {$otp}";
-        
-        $waSent = false;
-        if (!empty($this->whatsappAccount)) {
-            $waSent = $this->sendWhatsApp($phone, $message);
+        return $this->sendOtpWithFallback($phone, "Your {$appName} password reset code is {$otp}. Valid for 60 seconds.");
+    }
+
+    /**
+     * Dispatch an OTP via WhatsApp first, falling back to SMS if WhatsApp is unavailable or fails.
+     */
+    private function sendOtpWithFallback(string $phone, string $message): bool
+    {
+        if (!empty($this->whatsappAccount) && $this->sendWhatsApp($phone, $message)) {
+            return true;
         }
-        $smsSent = $this->sendSms($phone, $message);
-        return $waSent || $smsSent;
+        return $this->sendSms($phone, $message);
+    }
+
+    /**
+     * Normalize phone numbers for SMSQuicker (prefixes +91 for 10-digit Indian numbers).
+     */
+    private function formatPhone(string $phone): string
+    {
+        $cleanPhone = preg_replace('/[^0-9+]/', '', trim($phone));
+        if (empty($cleanPhone)) {
+            return '';
+        }
+
+        if (preg_match('/^[6-9]\d{9}$/', $cleanPhone)) {
+            return '+91' . $cleanPhone;
+        }
+        if (preg_match('/^91[6-9]\d{9}$/', $cleanPhone)) {
+            return '+' . $cleanPhone;
+        }
+
+        return $cleanPhone;
+    }
+
+    /**
+     * Execute a form-encoded POST request to SMSQuicker and validate the JSON response.
+     */
+    private function postForm(string $url, array $payload, string $channelLabel, string $recipient): bool
+    {
+        $ch = curl_init($url);
+        curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+        curl_setopt($ch, CURLOPT_POST, true);
+        curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);
+        curl_setopt($ch, CURLOPT_TIMEOUT, 15);
+        curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 10);
+        curl_setopt($ch, CURLOPT_HTTPHEADER, [
+            'Accept: application/json',
+            'Content-Type: application/x-www-form-urlencoded',
+        ]);
+        curl_setopt($ch, CURLOPT_POSTFIELDS, http_build_query($payload));
+
+        $response = curl_exec($ch);
+        $curlError = curl_error($ch);
+        $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        curl_close($ch);
+
+        if ($curlError || $response === false) {
+            error_log("[SmsQuicker {$channelLabel} cURL Error] To: {$recipient} | Error: {$curlError}");
+            return false;
+        }
+
+        $decoded = json_decode($response, true);
+        $isSuccess = ($httpCode >= 200 && $httpCode < 300)
+            && is_array($decoded)
+            && (!isset($decoded['status']) || $decoded['status'] == 200 || $decoded['status'] === true || $decoded['status'] === 'success');
+
+        if (!$isSuccess) {
+            error_log("[SmsQuicker {$channelLabel} API Warning] HTTP {$httpCode} | To: {$recipient} | Response: {$response}");
+        } else {
+            error_log("[SmsQuicker {$channelLabel} Success] To: {$recipient} | HTTP {$httpCode}");
+        }
+
+        return $isSuccess;
     }
 
     /**
@@ -77,19 +128,19 @@ class SmsQuickerService
      */
     public function sendWhatsApp(string $phone, string $message): bool
     {
-        if (empty($this->apiKey) || empty($this->whatsappAccount)) {
+        if (empty($this->apiKey)) {
+            error_log("[SmsQuicker WhatsApp Warning] API Key is not configured in .env (SMSQUICKER_API_KEY).");
+            return false;
+        }
+        if (empty($this->whatsappAccount)) {
+            error_log("[SmsQuicker WhatsApp Warning] SMSQUICKER_WHATSAPP_ACCOUNT is not configured in .env.");
             return false;
         }
 
-        $cleanPhone = preg_replace('/[^0-9+]/', '', trim($phone));
-        if (empty($cleanPhone)) {
+        $formattedPhone = $this->formatPhone($phone);
+        if (empty($formattedPhone)) {
+            error_log("[SmsQuicker WhatsApp] Empty phone number provided.");
             return false;
-        }
-
-        if (preg_match('/^[6-9]\d{9}$/', $cleanPhone)) {
-            $formattedPhone = '+91' . $cleanPhone;
-        } else {
-            $formattedPhone = $cleanPhone;
         }
 
         $payload = [
@@ -100,34 +151,7 @@ class SmsQuickerService
             'message'   => $message,
         ];
 
-        $ch = curl_init('https://www.smsquicker.com/api/send/whatsapp');
-        curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-        curl_setopt($ch, CURLOPT_POST, true);
-        curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);
-        curl_setopt($ch, CURLOPT_TIMEOUT, 15);
-        curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 10);
-        curl_setopt($ch, CURLOPT_POSTFIELDS, http_build_query($payload));
-
-        $response = curl_exec($ch);
-        $curlError = curl_error($ch);
-        $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
-        curl_close($ch);
-
-        if ($curlError) {
-            error_log("[SmsQuicker WhatsApp cURL Error] To: {$formattedPhone} | Error: {$curlError}");
-            return false;
-        }
-
-        $decoded = json_decode($response, true);
-        $isSuccess = ($httpCode >= 200 && $httpCode < 300) && (!isset($decoded['status']) || $decoded['status'] == 200 || $decoded['status'] === true);
-
-        if (!$isSuccess) {
-            error_log("[SmsQuicker WhatsApp API Warning] HTTP {$httpCode} | To: {$formattedPhone} | Response: {$response}");
-        } else {
-            error_log("[SmsQuicker WhatsApp Success] To: {$formattedPhone} | HTTP {$httpCode}");
-        }
-
-        return $isSuccess;
+        return $this->postForm('https://smsquicker.com/api/send/whatsapp', $payload, 'WhatsApp', $formattedPhone);
     }
 
     /**
@@ -135,23 +159,19 @@ class SmsQuickerService
      */
     public function sendSms(string $phone, string $message): bool
     {
-        // Sanitize phone number (remove spaces, hyphens, brackets)
-        $cleanPhone = preg_replace('/[^0-9+]/', '', trim($phone));
-        if (empty($cleanPhone)) {
+        $formattedPhone = $this->formatPhone($phone);
+        if (empty($formattedPhone)) {
             error_log("[SmsQuicker] Empty phone number provided.");
             return false;
-        }
-
-        // If 10-digit Indian number without country code, prefix +91 or 91 if standard
-        if (preg_match('/^[6-9]\d{9}$/', $cleanPhone)) {
-            $formattedPhone = '+91' . $cleanPhone;
-        } else {
-            $formattedPhone = $cleanPhone;
         }
 
         if (empty($this->apiKey)) {
             error_log("[SmsQuicker Warning] API Key is not configured in .env (SMSQUICKER_API_KEY). Message to {$formattedPhone}: {$message}");
             return false;
+        }
+
+        if ($this->mode === 'devices' && empty($this->deviceId)) {
+            error_log("[SmsQuicker Notice] SMSQUICKER_DEVICE_ID is empty in .env. SMSQuicker requires an Android device linked to your account to dispatch SMS.");
         }
 
         // Prepare payload according to SMSQuicker / Zender REST API schema
@@ -165,42 +185,6 @@ class SmsQuickerService
             'message'  => $message,
         ];
 
-        if (empty($this->deviceId)) {
-            error_log("[SmsQuicker Notice] SMSQUICKER_DEVICE_ID is empty in .env. SMSQuicker requires an Android device linked to your account to dispatch SMS.");
-        }
-
-        $ch = curl_init();
-        curl_setopt($ch, CURLOPT_URL, $this->apiUrl);
-        curl_setopt($ch, CURLOPT_POST, true);
-        curl_setopt($ch, CURLOPT_POSTFIELDS, http_build_query($payload));
-        curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-        curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);
-        curl_setopt($ch, CURLOPT_TIMEOUT, 15);
-        curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 10);
-        curl_setopt($ch, CURLOPT_HTTPHEADER, [
-            'Accept: application/json',
-            'Content-Type: application/x-www-form-urlencoded'
-        ]);
-
-        $response = curl_exec($ch);
-        $curlError = curl_error($ch);
-        $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
-        curl_close($ch);
-
-        if ($curlError) {
-            error_log("[SmsQuicker cURL Error] To: {$formattedPhone} | Error: {$curlError}");
-            return false;
-        }
-
-        $decoded = json_decode($response, true);
-        $isSuccess = ($httpCode >= 200 && $httpCode < 300) && (!isset($decoded['status']) || $decoded['status'] == 200 || $decoded['status'] === true || $decoded['status'] === 'success');
-
-        if (!$isSuccess) {
-            error_log("[SmsQuicker API Warning] HTTP {$httpCode} | To: {$formattedPhone} | Response: {$response}");
-        } else {
-            error_log("[SmsQuicker Success] To: {$formattedPhone} | HTTP {$httpCode}");
-        }
-
-        return $isSuccess;
+        return $this->postForm($this->apiUrl, $payload, 'SMS', $formattedPhone);
     }
 }
