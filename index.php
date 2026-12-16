@@ -408,6 +408,8 @@ $router->post('/order-modification/respond', 'App\Controllers\Storefront\OrderMo
 $router->post('/admin/media/upload', 'App\Controllers\Admin\MediaController@upload');
 $router->post('/admin/media/delete', 'App\Controllers\Admin\MediaController@delete');
 $router->post('/admin/media/bulk-delete', 'App\Controllers\Admin\MediaController@bulkDelete');
+$router->post('/admin/media/sync', 'App\Controllers\Admin\MediaController@sync');
+$router->post('/admin/media/update', 'App\Controllers\Admin\MediaController@update');
 
 // CMS Builder Route
 $router->get('/admin/cms/builder', 'App\Controllers\Admin\CmsAdminController@builder');
@@ -518,6 +520,8 @@ $router->post('/admin/cms/reels/toggle-status', 'App\Controllers\Admin\ReelsCont
 $router->get('/admin/media', 'App\Controllers\Admin\MediaController@index');
 $router->get('/admin/media/ajax-get', 'App\Controllers\Admin\MediaController@ajaxGet');
 $router->get('/admin/media/check-usage', 'App\Controllers\Admin\MediaController@checkUsage');
+$router->get('/admin/media/usage', 'App\Controllers\Admin\MediaController@usage');
+$router->get('/admin/media/export', 'App\Controllers\Admin\MediaController@export');
 
 // Admin Orders
 $router->get('/admin/orders', 'App\Controllers\Admin\OrderController@index');

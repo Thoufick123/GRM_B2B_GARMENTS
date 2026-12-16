@@ -24,10 +24,31 @@ class MediaController extends Controller
         $isVendor = ($role === 'vendor');
         $vendorId = $isVendor ? (int)Session::get('user_id') : (!empty($_GET['vendor_id']) ? (int)$_GET['vendor_id'] : null);
         $scope = $_GET['scope'] ?? ($isVendor ? 'vendor' : 'admin');
-        
+        $q = trim((string)($_GET['q'] ?? ''));
+        $showArchived = ($_GET['archived'] ?? '') === '1';
+        $offset = max(0, (int)($_GET['offset'] ?? 0));
+        $limit = 48;
+
         $mediaModel = new MediaUpload();
-        $mediaFiles = $mediaModel->getAll($vendorId, $isVendor ? null : $scope);
-        $mediaModel->attachUsageStatus($mediaFiles);
+        $result = $mediaModel->browse($vendorId, $isVendor ? null : $scope, [
+            'q'        => $q,
+            'archived' => $showArchived,
+            'limit'    => $limit,
+            'offset'   => $offset,
+        ]);
+
+        if (($_GET['ajax'] ?? '') === '1') {
+            header('Content-Type: application/json');
+            echo json_encode([
+                'success'  => true,
+                'items'    => $result['items'],
+                'total'    => $result['total'],
+                'has_more' => $result['has_more'],
+            ]);
+            exit;
+        }
+
+        $liveStats = $mediaModel->getLiveStorageStats($vendorId, $isVendor ? null : $scope);
 
         $vendors = [];
         if (!$isVendor && is_vendor_module_enabled()) {
@@ -37,7 +58,12 @@ class MediaController extends Controller
         
         $this->render('admin/media/index', [
             'title' => $isVendor ? 'My Store Media Library' : 'Media Manager',
-            'mediaFiles' => $mediaFiles,
+            'mediaFiles' => $result['items'],
+            'totalMatchingCount' => $result['total'],
+            'hasMore' => $result['has_more'],
+            'searchQuery' => $q,
+            'showArchived' => $showArchived,
+            'liveStats' => $liveStats,
             'isVendor' => $isVendor,
             'vendors' => $vendors,
             'currentVendorId' => $vendorId,
@@ -376,6 +402,204 @@ class MediaController extends Controller
         $mediaModel->attachUsageStatus($mediaFiles);
         
         echo json_encode(['success' => true, 'data' => $mediaFiles]);
+        exit;
+    }
+
+    /**
+     * POST /admin/media/sync
+     * Admin-only: backfill legacy `media` rows and paginate Cloudinary inventory into `media_uploads`.
+     */
+    public function sync()
+    {
+        header('Content-Type: application/json');
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+            echo json_encode(['success' => false, 'message' => 'Method not allowed.']);
+            exit;
+        }
+        if (Session::get('user_role') === 'vendor' || !$this->hasPermission('media_manager', 'create')) {
+            echo json_encode(['success' => false, 'message' => 'Unauthorized: Only admins can sync Cloudinary inventory.']);
+            exit;
+        }
+
+        $force = (($_POST['force'] ?? $_GET['force'] ?? '') === '1');
+        if ($force) {
+            unset($_SESSION['media_cloud_sync_cursor']);
+        }
+
+        $cursor = $_SESSION['media_cloud_sync_cursor'] ?? null;
+        $mediaModel = new MediaUpload();
+        $legacyImported = 0;
+
+        if ($cursor === null) {
+            $legacyImported = $mediaModel->importLegacyMediaTable((int)Session::get('user_id'));
+        }
+
+        $uploader = new \App\Core\CloudinaryUploader();
+        $page = $uploader->inventoryImages($cursor, 100);
+        if (!empty($page['error'])) {
+            echo json_encode(['success' => false, 'message' => 'Cloudinary sync error: ' . $page['error']]);
+            exit;
+        }
+
+        $inserted = 0;
+        $updated = 0;
+        $userId = (int)Session::get('user_id');
+        foreach ($page['resources'] as $res) {
+            $status = $mediaModel->importCloudImage($res, $userId);
+            if ($status === 'inserted') {
+                $inserted++;
+            } elseif ($status === 'updated') {
+                $updated++;
+            }
+        }
+
+        $nextCursor = $page['next_cursor'] ?? null;
+        if (!empty($nextCursor)) {
+            $_SESSION['media_cloud_sync_cursor'] = $nextCursor;
+        } else {
+            unset($_SESSION['media_cloud_sync_cursor']);
+        }
+        unset($_SESSION['media_cloud_usage_cache']);
+
+        echo json_encode([
+            'success'         => true,
+            'legacy_imported' => $legacyImported,
+            'inserted'        => $inserted,
+            'updated'         => $updated,
+            'has_more'        => !empty($nextCursor),
+            'message'         => "Synced page: +{$inserted} new, {$updated} updated" . ($legacyImported > 0 ? ", +{$legacyImported} legacy" : '') . '.',
+        ]);
+        exit;
+    }
+
+    /**
+     * GET /admin/media/usage
+     * Returns live library storage stats and (for Admins) Cloudinary account usage snapshot.
+     */
+    public function usage()
+    {
+        header('Content-Type: application/json');
+        if (!$this->hasPermission('media_manager', 'view')) {
+            echo json_encode(['success' => false, 'message' => 'Unauthorized.']);
+            exit;
+        }
+
+        $role = Session::get('user_role');
+        $isVendor = ($role === 'vendor');
+        $vendorId = $isVendor ? (int)Session::get('user_id') : (!empty($_GET['vendor_id']) ? (int)$_GET['vendor_id'] : null);
+        $scope = $_GET['scope'] ?? ($isVendor ? 'vendor' : 'admin');
+
+        $mediaModel = new MediaUpload();
+        $live = $mediaModel->getLiveStorageStats($vendorId, $isVendor ? null : $scope);
+
+        $cloudinary = null;
+        if (!$isVendor) {
+            $force = (($_GET['force'] ?? '') === '1');
+            $cache = $_SESSION['media_cloud_usage_cache'] ?? null;
+            if (!$force && is_array($cache) && (time() - ($cache['fetched_at'] ?? 0)) < 60) {
+                $cloudinary = $cache['data'];
+            } else {
+                $uploader = new \App\Core\CloudinaryUploader();
+                $cloudinary = $uploader->getUsage();
+                if (empty($cloudinary['error'])) {
+                    $_SESSION['media_cloud_usage_cache'] = [
+                        'fetched_at' => time(),
+                        'data'       => $cloudinary,
+                    ];
+                }
+            }
+        }
+
+        echo json_encode([
+            'success'    => true,
+            'live'       => $live,
+            'cloudinary' => $cloudinary,
+        ]);
+        exit;
+    }
+
+    /**
+     * POST /admin/media/update
+     * Rename, archive, or restore a media item.
+     */
+    public function update()
+    {
+        header('Content-Type: application/json');
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST' || !$this->hasPermission('media_manager', 'edit')) {
+            echo json_encode(['success' => false, 'message' => 'Unauthorized.']);
+            exit;
+        }
+
+        $id = (int)($_POST['id'] ?? 0);
+        $action = trim((string)($_POST['action'] ?? ''));
+        if ($id <= 0) {
+            echo json_encode(['success' => false, 'message' => 'Invalid media ID.']);
+            exit;
+        }
+
+        $mediaModel = new MediaUpload();
+        $media = $mediaModel->findById($id);
+        if (!$media) {
+            echo json_encode(['success' => false, 'message' => 'Media item not found.']);
+            exit;
+        }
+
+        $isVendor = (Session::get('user_role') === 'vendor');
+        if ($isVendor && (int)($media['uploaded_by'] ?? 0) !== (int)Session::get('user_id')) {
+            echo json_encode(['success' => false, 'message' => 'Unauthorized: You can only edit your own media.']);
+            exit;
+        }
+
+        $updateData = [];
+        if ($action === 'rename') {
+            $newName = trim((string)($_POST['original_filename'] ?? ''));
+            if ($newName === '') {
+                echo json_encode(['success' => false, 'message' => 'Filename cannot be empty.']);
+                exit;
+            }
+            $updateData['original_filename'] = $newName;
+        } elseif ($action === 'archive') {
+            $updateData['archived_at'] = date('Y-m-d H:i:s');
+        } elseif ($action === 'restore') {
+            $updateData['archived_at'] = null;
+        } else {
+            echo json_encode(['success' => false, 'message' => 'Unsupported action.']);
+            exit;
+        }
+
+        $ok = $mediaModel->updateMetadata($id, $updateData);
+        unset($_SESSION['media_cloud_usage_cache']);
+        echo json_encode([
+            'success' => $ok,
+            'message' => $ok ? 'Media updated.' : 'Could not update this media item.',
+        ]);
+        exit;
+    }
+
+    /**
+     * GET /admin/media/export
+     * Export the visible media library as a JSON manifest.
+     */
+    public function export()
+    {
+        if (!$this->hasPermission('media_manager', 'view')) {
+            Session::setFlash('error', 'Unauthorized.');
+            $this->redirect('/admin/media');
+            return;
+        }
+
+        $role = Session::get('user_role');
+        $isVendor = ($role === 'vendor');
+        $vendorId = $isVendor ? (int)Session::get('user_id') : (!empty($_GET['vendor_id']) ? (int)$_GET['vendor_id'] : null);
+        $scope = $_GET['scope'] ?? ($isVendor ? 'vendor' : 'admin');
+        $includeArchived = ($_GET['archived'] ?? '') === '1';
+
+        $mediaModel = new MediaUpload();
+        $rows = $mediaModel->exportManifest($vendorId, $isVendor ? null : $scope, $includeArchived);
+
+        header('Content-Type: application/json');
+        header('Content-Disposition: attachment; filename="media-library-' . date('Ymd-His') . '.json"');
+        echo json_encode(['exported_at' => date('c'), 'count' => count($rows), 'items' => $rows], JSON_PRETTY_PRINT);
         exit;
     }
 }

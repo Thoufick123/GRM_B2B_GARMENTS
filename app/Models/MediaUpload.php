@@ -7,10 +7,35 @@ use PDO;
 class MediaUpload
 {
     private PDO $db;
+    private static bool $schemaChecked = false;
 
     public function __construct()
     {
         $this->db = Database::getInstance();
+        $this->ensureSchema();
+    }
+
+    /**
+     * Ensure media_uploads has archived_at and source_folder columns.
+     */
+    public function ensureSchema(): void
+    {
+        if (self::$schemaChecked) {
+            return;
+        }
+        self::$schemaChecked = true;
+
+        try {
+            $cols = $this->db->query("SHOW COLUMNS FROM media_uploads")->fetchAll(PDO::FETCH_COLUMN);
+            if (!in_array('archived_at', $cols, true)) {
+                $this->db->exec("ALTER TABLE media_uploads ADD COLUMN archived_at DATETIME NULL DEFAULT NULL");
+            }
+            if (!in_array('source_folder', $cols, true)) {
+                $this->db->exec("ALTER TABLE media_uploads ADD COLUMN source_folder VARCHAR(255) NULL DEFAULT NULL");
+            }
+        } catch (\Throwable $e) {
+            error_log('[MediaUpload::ensureSchema] ' . $e->getMessage());
+        }
     }
 
     public function findByHash(string $hash)
@@ -489,5 +514,220 @@ class MediaUpload
         }
         $stmt = $this->db->prepare("DELETE FROM media_uploads WHERE id = :id");
         return $stmt->execute(['id' => $id]);
+    }
+
+    /**
+     * Browse media with search, archive filter, and pagination.
+     */
+    public function browse(?int $vendorId = null, ?string $scope = null, array $opts = []): array
+    {
+        $q = trim((string)($opts['q'] ?? ''));
+        $showArchived = !empty($opts['archived']);
+        $limit = max(1, min(200, (int)($opts['limit'] ?? 48)));
+        $offset = max(0, (int)($opts['offset'] ?? 0));
+
+        $all = $this->getAll($vendorId, $scope);
+        $filtered = [];
+
+        foreach ($all as $item) {
+            $isArchived = !empty($item['archived_at']);
+            if ($showArchived !== $isArchived) {
+                continue;
+            }
+            if ($q !== '') {
+                $haystack = strtolower(
+                    ($item['original_filename'] ?? '') . ' ' .
+                    ($item['public_id'] ?? '') . ' ' .
+                    ($item['source_folder'] ?? '') . ' ' .
+                    ($item['cloudinary_url'] ?? '')
+                );
+                if (strpos($haystack, strtolower($q)) === false) {
+                    continue;
+                }
+            }
+            $filtered[] = $item;
+        }
+
+        $total = count($filtered);
+        $items = array_slice($filtered, $offset, $limit);
+        $this->attachUsageStatus($items);
+
+        return [
+            'items'    => $items,
+            'total'    => $total,
+            'has_more' => ($offset + count($items)) < $total,
+        ];
+    }
+
+    /**
+     * Live Library Storage stats (non-archived rows in media_uploads).
+     */
+    public function getLiveStorageStats(?int $vendorId = null, ?string $scope = null): array
+    {
+        $where = "m.archived_at IS NULL
+                  AND m.public_id NOT LIKE 'shop_img_%'
+                  AND m.original_filename NOT LIKE 'vendor_doc_%'
+                  AND m.cloudinary_url NOT LIKE 'uploads/vendors/%'";
+        $params = [];
+
+        if ($vendorId !== null) {
+            $where .= " AND m.uploaded_by = :vid";
+            $params['vid'] = $vendorId;
+        } elseif ($scope === 'vendors') {
+            $where .= " AND (u.role = 'vendor' OR m.uploaded_by IN (SELECT id FROM users WHERE role = 'vendor'))";
+        } elseif ($scope === 'admin') {
+            $where .= " AND (m.uploaded_by IS NULL OR u.role IN ('super_admin', 'admin', 'staff'))
+                        AND (u.role != 'vendor' OR u.role IS NULL)";
+        }
+
+        $sql = "SELECT COUNT(*) AS cnt, COALESCE(SUM(m.file_size), 0) AS total_bytes
+                FROM media_uploads m
+                LEFT JOIN users u ON m.uploaded_by = u.id
+                WHERE {$where}";
+        $stmt = $this->db->prepare($sql);
+        $stmt->execute($params);
+        $row = $stmt->fetch() ?: [];
+
+        return [
+            'count'      => (int)($row['cnt'] ?? 0),
+            'size_bytes' => (int)($row['total_bytes'] ?? 0),
+        ];
+    }
+
+    /**
+     * Update media metadata (rename or archive/restore) for media_uploads rows.
+     */
+    public function updateMetadata(int $id, array $data): bool
+    {
+        if ($id >= 1000000) {
+            return false;
+        }
+
+        $sets = [];
+        $params = ['id' => $id];
+
+        if (array_key_exists('original_filename', $data)) {
+            $sets[] = "original_filename = :original_filename";
+            $params['original_filename'] = $data['original_filename'];
+        }
+        if (array_key_exists('archived_at', $data)) {
+            $sets[] = "archived_at = :archived_at";
+            $params['archived_at'] = $data['archived_at'];
+        }
+
+        if (empty($sets)) {
+            return false;
+        }
+
+        $sql = "UPDATE media_uploads SET " . implode(', ', $sets) . " WHERE id = :id";
+        return $this->db->prepare($sql)->execute($params);
+    }
+
+    /**
+     * Import or refresh a single Cloudinary image resource into media_uploads.
+     */
+    public function importCloudImage(array $resource, ?int $uploadedBy = null): string
+    {
+        $publicId = trim((string)($resource['public_id'] ?? ''));
+        $url = trim((string)($resource['secure_url'] ?? $resource['url'] ?? ''));
+        if ($publicId === '' || $url === '') {
+            return 'skipped';
+        }
+
+        $bytes = (int)($resource['bytes'] ?? 0);
+        $format = trim((string)($resource['format'] ?? ''));
+        $folder = trim((string)($resource['asset_folder'] ?? $resource['folder'] ?? ''));
+        if ($folder === '' && strpos($publicId, '/') !== false) {
+            $folder = dirname($publicId);
+        }
+        $baseName = basename($publicId);
+        $filename = $format !== '' && !str_ends_with(strtolower($baseName), '.' . strtolower($format))
+            ? "{$baseName}.{$format}"
+            : $baseName;
+
+        $stmt = $this->db->prepare("SELECT id, file_size, source_folder, cloudinary_url FROM media_uploads WHERE public_id = :pid OR cloudinary_url = :url LIMIT 1");
+        $stmt->execute(['pid' => $publicId, 'url' => $url]);
+        $existing = $stmt->fetch();
+
+        if ($existing) {
+            $needsUpdate = ((int)$existing['file_size'] !== $bytes && $bytes > 0)
+                || (($existing['source_folder'] ?? '') !== $folder && $folder !== '');
+            if ($needsUpdate) {
+                $upd = $this->db->prepare("UPDATE media_uploads SET file_size = :sz, source_folder = :sf, cloudinary_url = :url WHERE id = :id");
+                $upd->execute([
+                    'sz'  => $bytes > 0 ? $bytes : (int)$existing['file_size'],
+                    'sf'  => $folder !== '' ? $folder : ($existing['source_folder'] ?? null),
+                    'url' => $url,
+                    'id'  => $existing['id'],
+                ]);
+                return 'updated';
+            }
+            return 'skipped';
+        }
+
+        $ins = $this->db->prepare("
+            INSERT INTO media_uploads (original_filename, file_hash, cloudinary_url, public_id, file_size, uploaded_by, source_folder)
+            VALUES (:original_filename, :file_hash, :cloudinary_url, :public_id, :file_size, :uploaded_by, :source_folder)
+        ");
+        $ins->execute([
+            'original_filename' => $filename,
+            'file_hash'         => md5($url),
+            'cloudinary_url'    => $url,
+            'public_id'         => $publicId,
+            'file_size'         => $bytes,
+            'uploaded_by'       => $uploadedBy,
+            'source_folder'     => $folder !== '' ? $folder : null,
+        ]);
+        return 'inserted';
+    }
+
+    /**
+     * Backfill non-verification legacy rows from `media` table into `media_uploads`.
+     */
+    public function importLegacyMediaTable(?int $uploadedBy = null): int
+    {
+        $sql = "
+            SELECT med.id, med.user_id, med.file_path, med.created_at
+            FROM media med
+            WHERE (med.purpose IS NULL OR med.purpose NOT IN ('shop_image', 'vendor_verification', 'shop_verification', 'business_verification'))
+              AND med.file_path NOT LIKE 'uploads/vendors/%'
+              AND NOT EXISTS (
+                  SELECT 1 FROM media_uploads mu WHERE mu.cloudinary_url = med.file_path
+              )
+        ";
+        $rows = $this->db->query($sql)->fetchAll();
+        $count = 0;
+
+        $ins = $this->db->prepare("
+            INSERT INTO media_uploads (original_filename, file_hash, cloudinary_url, public_id, file_size, uploaded_by, created_at)
+            VALUES (:original_filename, :file_hash, :cloudinary_url, '', 0, :uploaded_by, :created_at)
+        ");
+
+        foreach ($rows as $r) {
+            $path = trim((string)($r['file_path'] ?? ''));
+            if ($path === '') continue;
+            $ins->execute([
+                'original_filename' => basename($path),
+                'file_hash'         => md5($path),
+                'cloudinary_url'    => $path,
+                'uploaded_by'       => $r['user_id'] ?? $uploadedBy,
+                'created_at'        => $r['created_at'] ?? date('Y-m-d H:i:s'),
+            ]);
+            $count++;
+        }
+
+        return $count;
+    }
+
+    /**
+     * Export library manifest rows.
+     */
+    public function exportManifest(?int $vendorId = null, ?string $scope = null, bool $includeArchived = false): array
+    {
+        $all = $this->getAll($vendorId, $scope);
+        if (!$includeArchived) {
+            $all = array_values(array_filter($all, static fn($m) => empty($m['archived_at'])));
+        }
+        return $all;
     }
 }

@@ -186,4 +186,86 @@ class CloudinaryUploader
             return false;
         }
     }
+
+    /**
+     * Fetch a page of uploaded image resources from Cloudinary Admin API.
+     */
+    public function inventoryImages(?string $nextCursor = null, int $maxResults = 100): array
+    {
+        $maxResults = max(1, min(500, $maxResults));
+        $query = http_build_query(array_filter([
+            'type'        => 'upload',
+            'max_results' => $maxResults,
+            'next_cursor' => $nextCursor ?: null,
+        ], static fn($v) => $v !== null));
+
+        $res = $this->adminGet("resources/image?{$query}");
+        if (!empty($res['error'])) {
+            return ['resources' => [], 'next_cursor' => null, 'error' => $res['error']];
+        }
+
+        return [
+            'resources'   => is_array($res['data']['resources'] ?? null) ? $res['data']['resources'] : [],
+            'next_cursor' => $res['data']['next_cursor'] ?? null,
+            'error'       => null,
+        ];
+    }
+
+    /**
+     * Fetch Cloudinary account storage and credit usage snapshot.
+     */
+    public function getUsage(): array
+    {
+        $res = $this->adminGet('usage');
+        if (!empty($res['error'])) {
+            return ['error' => $res['error']];
+        }
+
+        $d = $res['data'] ?? [];
+        return [
+            'storage_bytes' => (int)($d['storage']['usage'] ?? 0),
+            'credits_used'  => (float)($d['credits']['usage'] ?? 0),
+            'credits_limit' => (float)($d['credits']['limit'] ?? 0),
+            'resources'     => (int)($d['resources'] ?? 0),
+            'last_updated'  => $d['last_updated'] ?? null,
+            'error'         => null,
+        ];
+    }
+
+    /**
+     * Execute an authenticated GET request against Cloudinary Admin API.
+     */
+    private function adminGet(string $endpoint): array
+    {
+        if (empty($this->cloudName) || empty($this->apiKey) || empty($this->apiSecret)) {
+            return ['error' => 'Cloudinary credentials are missing.'];
+        }
+
+        $url = "https://api.cloudinary.com/v1_1/{$this->cloudName}/" . ltrim($endpoint, '/');
+        $ch = curl_init($url);
+        curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+        curl_setopt($ch, CURLOPT_USERPWD, $this->apiKey . ':' . $this->apiSecret);
+        curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, true);
+        curl_setopt($ch, CURLOPT_IPRESOLVE, CURL_IPRESOLVE_V4);
+        curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 10);
+        curl_setopt($ch, CURLOPT_TIMEOUT, 30);
+
+        $response = curl_exec($ch);
+        $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        $curlError = curl_error($ch);
+        curl_close($ch);
+
+        if ($curlError || $response === false) {
+            return ['error' => 'Cloudinary Admin API network error: ' . $curlError];
+        }
+
+        $decoded = json_decode($response, true);
+        if ($httpCode < 200 || $httpCode >= 300 || !is_array($decoded)) {
+            $msg = $decoded['error']['message'] ?? "HTTP {$httpCode}";
+            error_log("Cloudinary Admin API Error ({$endpoint}): {$msg}");
+            return ['error' => $msg];
+        }
+
+        return ['data' => $decoded, 'error' => null];
+    }
 }
