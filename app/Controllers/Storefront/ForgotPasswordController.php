@@ -235,9 +235,11 @@ class ForgotPasswordController extends Controller
         if ($channel === 'whatsapp') {
             $userPhone = $user['phone'] ?? $lookupPhone;
             $sent = false;
+            $mobileChannel = null;
             try {
                 $smsService = new \App\Services\SmsQuickerService();
                 $sent = $smsService->sendResetPasswordOtp($userPhone, $otp, $user['name'] ?? '');
+                $mobileChannel = $smsService->getLastChannel();
             } catch (\Throwable $e) {
                 error_log("[Reset OTP SMS/WhatsApp Error] " . $e->getMessage());
             }
@@ -254,11 +256,10 @@ class ForgotPasswordController extends Controller
                 return;
             }
 
-            $activeChannel = (defined('SMSQUICKER_WHATSAPP_ACCOUNT') && !empty(SMSQUICKER_WHATSAPP_ACCOUNT)) ? 'whatsapp' : 'sms';
+            $activeChannel = $mobileChannel ?: 'sms';
             Session::set('reset_email', $email);
             Session::set('reset_channel', $activeChannel);
             Session::set('reset_phone', $userPhone);
-            Session::setFlash('success', "OTP has been sent to your mobile number (+91 {$userPhone})!");
             if ($isJson) {
                 header('Content-Type: application/json');
                 echo json_encode(['success' => true, 'redirect' => BASE_URL . '/verify-otp']);
@@ -311,7 +312,6 @@ class ForgotPasswordController extends Controller
 
         Session::set('reset_email', $email);
         Session::set('reset_channel', 'email');
-        Session::setFlash('success', "OTP has been sent to your email address ({$email})!");
         if ($isJson) {
             header('Content-Type: application/json');
             echo json_encode(['success' => true, 'redirect' => BASE_URL . '/verify-otp']);
@@ -344,11 +344,22 @@ class ForgotPasswordController extends Controller
             $devOtp = $stmtOtp->fetchColumn() ?: '';
         }
 
+        $resetChannel = Session::get('reset_channel');
+        $resetPhone = Session::get('reset_phone') ?? '';
+        $otpChannels = [
+            'whatsapp'   => $resetChannel === 'whatsapp',
+            'sms'        => $resetChannel === 'sms',
+            'email'      => $resetChannel === 'email',
+            'phone'      => $resetPhone,
+            'email_addr' => $email,
+        ];
+
         $this->render('storefront/verify_otp', [
             'title' => 'Verify OTP',
             'formAction' => '/verify-otp',
             'resendAction' => '/forgot-password',
             'isRegistration' => false,
+            'otpChannels' => $otpChannels,
             'otpExpirationRemaining' => $otpExpirationRemaining,
             'devOtp' => $devOtp
         ]);

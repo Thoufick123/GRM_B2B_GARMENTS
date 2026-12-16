@@ -10,6 +10,7 @@ class SmsQuickerService
     private string $simSlot;
     private string $senderId;
     private string $whatsappAccount;
+    private ?string $lastChannel = null;
 
     public function __construct()
     {
@@ -52,14 +53,28 @@ class SmsQuickerService
     }
 
     /**
+     * Returns the channel ('whatsapp' or 'sms') used by the most recent send attempt.
+     */
+    public function getLastChannel(): ?string
+    {
+        return $this->lastChannel;
+    }
+
+    /**
      * Dispatch an OTP via WhatsApp first, falling back to SMS if WhatsApp is unavailable or fails.
      */
     private function sendOtpWithFallback(string $phone, string $message): bool
     {
+        $this->lastChannel = null;
         if (!empty($this->whatsappAccount) && $this->sendWhatsApp($phone, $message)) {
+            $this->lastChannel = 'whatsapp';
             return true;
         }
-        return $this->sendSms($phone, $message);
+        if ($this->sendSms($phone, $message)) {
+            $this->lastChannel = 'sms';
+            return true;
+        }
+        return false;
     }
 
     /**

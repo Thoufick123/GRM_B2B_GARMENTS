@@ -456,9 +456,11 @@ class AuthController extends Controller
 
         // Send OTP via SMSQuicker & EmailService
         $smsSent = false;
+        $mobileChannel = null;
         try {
             $smsService = new \App\Services\SmsQuickerService();
             $smsSent = $smsService->sendRegisterOtp($phone, $otp, $name);
+            $mobileChannel = $smsService->getLastChannel();
         } catch (\Throwable $e) {
             error_log("[Register OTP SMS Error] " . $e->getMessage());
         }
@@ -472,17 +474,17 @@ class AuthController extends Controller
         }
 
         if (!$smsSent && !$emailSent) {
-            Session::setFlash('error', 'Failed to send OTP via SMS and Email. Please try again.');
+            Session::setFlash('error', 'Failed to send OTP via WhatsApp/SMS and Email. Please try again.');
             $this->redirect('/register');
         }
 
-        if ($smsSent && $emailSent) {
-            Session::setFlash('success', "OTP has been sent to your mobile number ({$phone}) and email ({$email})!");
-        } elseif ($smsSent) {
-            Session::setFlash('success', "OTP has been sent to your mobile number ({$phone}) via WhatsApp / SMS!");
-        } else {
-            Session::setFlash('success', "OTP has been sent to your email ({$email}). (SMS delivery was unavailable)");
-        }
+        Session::set('registration_otp_channels', [
+            'whatsapp'   => $smsSent && $mobileChannel === 'whatsapp',
+            'sms'        => $smsSent && $mobileChannel === 'sms',
+            'email'      => $emailSent,
+            'phone'      => $phone,
+            'email_addr' => $email,
+        ]);
         $this->redirect('/register/verify');
     }
 
@@ -614,12 +616,13 @@ class AuthController extends Controller
         $devOtp = (defined('APP_ENV') && APP_ENV === 'development') ? (Session::get('registration_otp') ?? Session::get('reset_otp') ?? '') : '';
 
         $this->render('storefront/verify_otp', [
-            'title' => 'Verify Email',
+            'title' => 'Verify OTP',
             'lockoutRemaining' => $lockoutRemaining,
             'otpExpirationRemaining' => $otpExpirationRemaining,
             'formAction' => '/register/verify',
             'resendAction' => '/register/resend-otp',
             'isRegistration' => true,
+            'otpChannels' => Session::get('registration_otp_channels') ?? [],
             'devOtp' => $devOtp
         ]);
     }
@@ -673,10 +676,12 @@ class AuthController extends Controller
 
         // Send new OTP via SMSQuicker & EmailService
         $smsSent = false;
+        $mobileChannel = null;
         try {
             if (!empty($phone)) {
                 $smsService = new \App\Services\SmsQuickerService();
                 $smsSent = $smsService->sendResendOtp($phone, $newOtp, $name);
+                $mobileChannel = $smsService->getLastChannel();
             }
         } catch (\Throwable $e) {
             error_log("[Resend OTP SMS Error] " . $e->getMessage());
@@ -691,19 +696,19 @@ class AuthController extends Controller
         }
 
         if (!$smsSent && !$emailSent) {
-            Session::setFlash('error', 'Failed to send a new OTP via SMS and Email. Please try again.');
+            Session::setFlash('error', 'Failed to send a new OTP via WhatsApp/SMS and Email. Please try again.');
             $this->redirect('/register/verify');
         }
 
         Session::set('otp_resend_count', $resendCount + 1);
         Session::set('otp_last_resend_time', time());
-        if ($smsSent && $emailSent) {
-            Session::setFlash('success', 'A new OTP has been sent to your mobile number and email!');
-        } elseif ($smsSent) {
-            Session::setFlash('success', 'A new OTP has been sent to your mobile number via WhatsApp / SMS!');
-        } else {
-            Session::setFlash('success', "A new OTP has been sent to your email ({$email}). (SMS delivery was unavailable)");
-        }
+        Session::set('registration_otp_channels', [
+            'whatsapp'   => $smsSent && $mobileChannel === 'whatsapp',
+            'sms'        => $smsSent && $mobileChannel === 'sms',
+            'email'      => $emailSent,
+            'phone'      => $phone,
+            'email_addr' => $email,
+        ]);
         $this->redirect('/register/verify');
     }
 
